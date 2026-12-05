@@ -47,12 +47,15 @@ chrome.runtime.onStartup.addListener(() => {
 })
 
 // Клик по значку на панели расширений — переключить включено/выключено.
+// Цепочкой промисов защищаемся от быстрых двойных нажатий (гонка read-modify-write).
+let toggleChain: Promise<void> = Promise.resolve()
+
 chrome.action.onClicked.addListener(() => {
-  void (async () => {
+  toggleChain = toggleChain.then(async () => {
     const next = !(await isEnabled())
     await chrome.storage.local.set({ [ENABLED_KEY]: next })
     await updateIcon(next)
-  })()
+  })
 })
 
 // При старте service worker'а привести значок в порядок.

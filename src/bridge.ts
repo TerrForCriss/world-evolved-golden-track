@@ -16,7 +16,7 @@ async function isEnabled(): Promise<boolean> {
 }
 
 function postState(value: boolean): void {
-  window.postMessage({ source: MSG_SOURCE, type: 'state', enabled: value }, '*')
+  window.postMessage({ source: MSG_SOURCE, type: 'state', enabled: value }, location.origin)
 }
 
 // Отправляем текущее состояние сразу при загрузке.
@@ -33,6 +33,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 // Отвечаем на явный запрос состояния от page-скрипта.
 window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin) return
   const data = event.data as { source?: string; type?: string } | null
   if (data && data.source === MSG_SOURCE && data.type === 'request') {
     void (async () => postState(await isEnabled()))()

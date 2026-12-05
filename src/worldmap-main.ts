@@ -601,8 +601,9 @@ function hookLeaflet(): void {
   }
 
   if (install()) return
+  let attempts = 0
   const timer = window.setInterval(() => {
-    if (install()) window.clearInterval(timer)
+    if (install() || ++attempts > 1500) window.clearInterval(timer)
   }, 20)
 }
 
@@ -1003,6 +1004,7 @@ let stateReceived = false
 
 function listenForState(): void {
   window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin) return
     const data = event.data as { source?: string; type?: string; enabled?: boolean } | null
     if (!data || data.source !== MSG_SOURCE) return
     if (data.type === 'state') {
