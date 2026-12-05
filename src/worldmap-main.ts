@@ -181,6 +181,25 @@ const pursuitMarkers: Array<{ p: Pursuit; marker: LeafletMarker }> = []
 const allMarkers = new Set<LeafletMarker>()
 const decorateRetries = new WeakMap<LeafletMarker, number>()
 
+// Запросы «в полёте» — отменяем их при выключении расширения, чтобы не тянуть сеть впустую.
+const inflight = new Set<AbortController>()
+
+function trackAbort(controller: AbortController): void {
+  inflight.add(controller)
+  controller.signal.addEventListener('abort', () => inflight.delete(controller), { once: true })
+}
+
+function abortAllInFlight(): void {
+  for (const controller of inflight) {
+    try {
+      controller.abort('disabled')
+    } catch {
+      /* ignore */
+    }
+  }
+  inflight.clear()
+}
+
 // --------------------------------------------------------------------- стили
 
 const STYLE_ID = 'we-golden-style'
@@ -391,6 +410,7 @@ function clearHighlights(): void {
     el.classList.remove('we-gold')
     el.classList.remove('we-gold-red')
     el.classList.remove('we-focus')
+    el.classList.remove('event-marker-active')
     el.removeAttribute('title')
   }
   for (const { marker } of pursuitMarkers) marker.closeTooltip?.()
@@ -693,10 +713,11 @@ function parseLobbies(doc: Document): LobbyRow[] {
 
 /** Запрос со «страховкой»: таймаут и проверка статуса (иначе сайт 500 → тихий сбой). */
 async function fetchDoc(url: string): Promise<Document> {
-  const ac = new AbortController()
-  const timer = window.setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS)
+  const controller = new AbortController()
+  trackAbort(controller)
+  const timer = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
-    const res = await fetch(url, { cache: 'no-store', signal: ac.signal })
+    const res = await fetch(url, { cache: 'no-store', signal: controller.signal })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     return new DOMParser().parseFromString(await res.text(), 'text/html')
   } finally {
@@ -718,10 +739,11 @@ async function loadEvents(): Promise<WeEvent[]> {
     /* кэш недоступен/другого формата — падаем на сеть */
   }
 
-  const ac = new AbortController()
-  const timer = window.setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS)
+  const controller = new AbortController()
+  trackAbort(controller)
+  const timer = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
-    const res = await fetch(WORLDMAP_API, { cache: 'no-store', signal: ac.signal })
+    const res = await fetch(WORLDMAP_API, { cache: 'no-store', signal: controller.signal })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = (await res.json()) as { MapRegions?: Array<{ RegionEvents?: WeEvent[] }> }
     const list: WeEvent[] = []
@@ -783,6 +805,7 @@ async function updateEvents(): Promise<void> {
     resolveGolden()
     decorateAll()
   } catch (error) {
+    if (!enabled) return
     console.warn(LOG, 'не удалось получить события карты', error)
   }
 }
@@ -809,6 +832,7 @@ async function updateGoldenAndLobbies(): Promise<void> {
     resolveGolden()
     decorateAll()
   } catch (error) {
+    if (!enabled) return
     console.warn(LOG, 'не удалось обновить «золотой заезд»/лобби', error)
     goldenStale = true
   } finally {
@@ -1083,7 +1107,15 @@ function setEnabled(value: boolean): void {
   if (enabled) {
     decorateAll()
     ensurePursuitToggle()
+    startPolling()
+    startResync()
+    // Сразу подтягиваем свежие данные после включения.
+    void refresh()
   } else {
+    // Выключили: останавливаем таймеры, отменяем запросы «в полёте», снимаем подсветку и тумблеры.
+    stopPolling()
+    stopResync()
+    abortAllInFlight()
     clearHighlights()
     removePursuitToggle()
   }
@@ -1157,9 +1189,10 @@ function renderWwwHint(): void {
 
 let lobbyTimer = 0
 let eventsTimer = 0
+let resyncTimer = 0
 
 function startPolling(): void {
-  if (lobbyTimer || document.hidden) return
+  if (lobbyTimer || !enabled || document.hidden) return
   lobbyTimer = window.setInterval(() => void updateGoldenAndLobbies(), REFRESH_LOBBY_MS)
   eventsTimer = window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
 }
@@ -1172,6 +1205,23 @@ function stopPolling(): void {
   if (eventsTimer) {
     window.clearInterval(eventsTimer)
     eventsTimer = 0
+  }
+}
+
+/** Страховочный таймер: панель настроек и слой погоней могли появиться позже. */
+function startResync(): void {
+  if (resyncTimer || !enabled) return
+  resyncTimer = window.setInterval(() => {
+    if (!enabled) return
+    ensurePursuitToggle()
+    setupPursuits()
+  }, RESYNC_MS)
+}
+
+function stopResync(): void {
+  if (resyncTimer) {
+    window.clearInterval(resyncTimer)
+    resyncTimer = 0
   }
 }
 
@@ -1217,24 +1267,19 @@ function init(): void {
     }
   })
 
-  void refresh()
-  startPolling()
+  if (enabled) {
+    void refresh()
+    startPolling()
+    startResync()
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       stopPolling()
-    } else {
+    } else if (enabled) {
       startPolling()
       void refresh()
     }
   })
-
-  // Страховка: панель настроек и слой погоней могли появиться позже.
-  window.setInterval(() => {
-    if (enabled) {
-      ensurePursuitToggle()
-      setupPursuits()
-    }
-  }, RESYNC_MS)
 }
 
 init()
