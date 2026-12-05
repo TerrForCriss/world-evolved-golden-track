@@ -221,6 +221,11 @@ function injectStyle(): void {
 .leaflet-marker-icon.event-marker.we-pursuit.we-focus > span {
   filter: drop-shadow(0 0 6px rgba(255, 90, 90, .95));
 }
+/* Золотая погоня в фокусе: «дышит» золотым, а не красным. */
+.leaflet-marker-icon.event-marker.we-pursuit.we-pursuit-gold.we-focus > span {
+  filter: hue-rotate(48deg) saturate(1.6) brightness(1.2)
+    drop-shadow(0 0 8px rgba(255, 190, 0, .95));
+}
 .leaflet-marker-icon.event-marker.we-gold.we-focus > span {
   filter: hue-rotate(-140deg) saturate(1.5) brightness(1.16)
     drop-shadow(0 0 8px rgba(255, 190, 0, .95));
