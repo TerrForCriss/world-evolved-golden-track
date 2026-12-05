@@ -1,11 +1,12 @@
 import { defineManifest } from '@crxjs/vite-plugin'
+import pkg from './package.json' with { type: 'json' }
 
 export default defineManifest({
   manifest_version: 3,
   name: 'Золотой заезд часа',
   description:
     'Подсвечивает золотым на карте мира трассу, которая сейчас является «Золотым заездом часа» на world-evolved.ru.',
-  version: '0.4.11',
+  version: pkg.version,
 
   icons: {
     16: 'icons/icon-16.png',
@@ -33,13 +34,13 @@ export default defineManifest({
   content_scripts: [
     {
       // Мост в изолированном мире: читает состояние из chrome.storage.
-      matches: ['https://world-evolved.ru/worldmap*'],
+      matches: ['https://world-evolved.ru/worldmap*', 'https://www.world-evolved.ru/worldmap*'],
       js: ['src/bridge.ts'],
       run_at: 'document_start',
     },
     {
       // Основная логика в MAIN-мире страницы (доступ к Leaflet).
-      matches: ['https://world-evolved.ru/worldmap*'],
+      matches: ['https://world-evolved.ru/worldmap*', 'https://www.world-evolved.ru/worldmap*'],
       js: ['src/worldmap-main.ts'],
       run_at: 'document_start',
       world: 'MAIN',

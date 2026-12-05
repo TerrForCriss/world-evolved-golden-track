@@ -19,15 +19,25 @@ function postState(value: boolean): void {
   window.postMessage({ source: MSG_SOURCE, type: 'state', enabled: value }, location.origin)
 }
 
+function applyState(value: boolean): void {
+  // Синхронная «подсказка» для MAIN-мира: он читает её без почтового обмена.
+  try {
+    if (document.documentElement) document.documentElement.dataset.weEnabled = value ? '1' : '0'
+  } catch {
+    /* ignore */
+  }
+  postState(value)
+}
+
 // Отправляем текущее состояние сразу при загрузке.
 void (async () => {
-  postState(await isEnabled())
+  applyState(await isEnabled())
 })()
 
 // Реагируем на переключение значка на панели расширений.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && ENABLED_KEY in changes) {
-    postState(changes[ENABLED_KEY].newValue !== false)
+    applyState(changes[ENABLED_KEY].newValue !== false)
   }
 })
 

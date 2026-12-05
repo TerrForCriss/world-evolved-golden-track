@@ -23,7 +23,9 @@ output.on('close', () => {
   console.log(`✓ ${outFile} (${archive.pointer()} байт), версия ${version}`)
 })
 archive.on('error', (err) => {
-  throw err
+  console.error('Ошибка бэкапа:', err)
+  process.exitCode = 1
+  output.destroy()
 })
 
 archive.pipe(output)

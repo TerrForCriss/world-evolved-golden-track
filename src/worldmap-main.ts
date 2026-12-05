@@ -6,10 +6,11 @@
  *  1) подсвечивает трассу «Золотого заезда часа»;
  *  2) плашка золотого заезда (класс + тип + имя);
  *  3) живой список открытых лобби;
- *  4) свои значки «погонь» (Team Escape) на карте + переключатель «ПОГОНИ» в настройках;
+ *  4) свои значки «погоней» (Team Escape) на карте + переключатель «ПОГОНИ» в настройках;
  *  5) наведение на имя трассы — значок увеличивается и «дышит».
  *
- * Состояние включено/выключено приходит из расширения (фон + мост) через window.postMessage.
+ * Состояние включено/выключено приходит из расширения (фон + мост) через window.postMessage
+ * (плюс синхронная «подсказка» через document.documentElement.dataset).
  */
 
 import { PURSUIT_ICON } from './pursuit-icon'
@@ -18,7 +19,9 @@ const MATCHMAKING_FRAGMENT = 'https://world-evolved.ru/stats/matchmaking/?raw=y'
 const WORLDMAP_API = 'https://core.world-evolved.ru:9000/WorldMap'
 const REFRESH_EVENTS_MS = 5 * 60 * 1000
 const REFRESH_LOBBY_MS = 15 * 1000
-const COORD_EPSILON = 0.75
+// Страховочный «добивающий» интервал (карта/настройки могут появиться позже).
+const RESYNC_MS = 10 * 1000
+const FETCH_TIMEOUT_MS = 10 * 1000
 const MSG_SOURCE = 'we-golden'
 const LOG = '[WE Golden]'
 
@@ -41,6 +44,9 @@ const GAMEMODE_ICONS: Record<string, string> = {
   SPRINT: `${MM_IMG}gamemode/SPRINT.png`,
   CIRCUIT: `${MM_IMG}gamemode/CIRCUIT.png`,
   DRAG: `${MM_IMG}gamemode/DRAG.png`,
+  ESCAPE: `${MM_IMG}gamemode/PURSUIT_MP.png`,
+  TEAM_ESCAPE: `${MM_IMG}gamemode/PURSUIT_MP.png`,
+  MEETING: `${MM_IMG}gamemode/MEETINGPLACE.png`,
   // Для списка лобби/плашки — исходный значок со страницы «Поиск гонок».
   TE: `${MM_IMG}gamemode/PURSUIT_MP.png`,
 }
@@ -53,6 +59,8 @@ const MM_MODE_ICONS: Record<string, string> = {
   'icon-gamemode-interceptor': `${MM_IMG}gamemode/INTERCEPTOR.png`,
   'icon-gamemode-meeting_place': `${MM_IMG}gamemode/MEETINGPLACE.png`,
 }
+// Режимы, у которых значок на карте красный (погоня), а не голубой — нужен другой фильтр золота.
+const RED_MODES = new Set(['ESCAPE', 'TEAM_ESCAPE'])
 
 interface Pursuit {
   name: string
@@ -63,7 +71,7 @@ interface Pursuit {
   lng: number
 }
 
-// Трассы погонь (Team Escape) — координаты откалиброваны вручную на карте.
+// Трассы погоней (Team Escape) — координаты откалиброваны вручную на карте.
 const PURSUITS: Pursuit[] = [
   { name: 'COMPROMISED', km: 19.09, time: '7:30', cls: 'B', lat: 1046.5, lng: 1002.3 },
   { name: 'HIGH STAKES', km: 7.35, time: '3:30', cls: 'ALL', lat: 684.8, lng: 1850.0 },
@@ -82,7 +90,7 @@ const PURSUITS: Pursuit[] = [
 
 const PURSUIT_SPAN_STYLE = `width:45px;height:45px;border-radius:50%;display:block;position:relative;background-image:url(${PURSUIT_ICON});background-repeat:no-repeat;background-size:contain;`
 
-// Режим калибровки: ?we-edit=1 — значки погонь можно перетаскивать и править имена.
+// Режим калибровки: ?we-edit=1 — значки погоней можно перетаскивать и править имена.
 function editModeFromUrl(): boolean {
   try {
     return new URLSearchParams(location.search).has('we-edit') || location.hash.includes('we-edit')
@@ -90,11 +98,12 @@ function editModeFromUrl(): boolean {
     return false
   }
 }
-let editMode = editModeFromUrl()
-// Рабочая копия для калибровки (её экспортируем).
+const editMode = editModeFromUrl()
+// Рабочая копия для калибровки (её экспортируем и по ней же ищем погони).
 const pursuitEdit: Pursuit[] = PURSUITS.map((p) => ({ ...p }))
 
 interface WeEvent {
+  EventId: number
   EventName: string
   Rotation: number
   IsTR: boolean
@@ -121,10 +130,10 @@ interface LeafletLayerGroup {
 interface LeafletMarker {
   _icon?: HTMLElement | null
   _map?: LeafletMapLike
+  options?: { EventId?: number }
   getLatLng(): LatLng
-  setZIndexOffset(offset: number): void
   bindTooltip?(content: string, options?: unknown): LeafletMarker
-  setTooltipContent?(content: string): LeafletMarker
+  closeTooltip?(): void
   on?(event: string, handler: (e: unknown) => void): LeafletMarker
 }
 
@@ -149,21 +158,27 @@ let goldenName: string | null = null
 let goldenClass: string | null = null
 let goldenMode: string | null = null
 let goldenPursuit: Pursuit | null = null
-let targets: LatLng[] = []
+// Имя буста пришло из данных карты (а не «трасса есть, но не в текущей ротации / новая»).
+let goldenInApi = false
+// Последний запрос к сайту не удался — показываем прошлое значение приглушённо.
+let goldenStale = false
+// EventId-ы трасс, которые сейчас «золотой заезд» (точное сопоставление вместо координат).
+const targetEventIds = new Set<number>()
 
 let lastEvents: WeEvent[] = []
+const eventById = new Map<number, WeEvent>()
 let lobbies: LobbyRow[] = []
-// Координаты значков сайта, которые нужно скрыть (дубли погонь, показанные как гонки).
-let hiddenCoords: LatLng[] = []
+// EventId-ы значков сайта, которые нужно скрыть (дубли погоней, показанные как гонки).
+const hiddenEventIds = new Set<number>()
 
 let leafletMap: LeafletMapLike | null = null
-let focusedMarker: LeafletMarker | null = null
 let pursuitLayer: LeafletLayerGroup | null = null
 let pursuitLayerOnMap = false
 let pursuitsShown = true
 const pursuitMarkers: Array<{ p: Pursuit; marker: LeafletMarker }> = []
 
-const allMarkers: LeafletMarker[] = []
+// Только «живые» маркеры (появляются на карте) — на 'remove' удаляем, роста памяти нет.
+const allMarkers = new Set<LeafletMarker>()
 const decorateRetries = new WeakMap<LeafletMarker, number>()
 
 // --------------------------------------------------------------------- стили
@@ -179,6 +194,11 @@ function injectStyle(): void {
 /* Гоночные трассы: значок перекрашивается из голубого в золотой (форма исходная). */
 .leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span {
   filter: hue-rotate(-140deg) saturate(1.5) brightness(1.08);
+}
+/* Погоня-гонка (красный исходник, напр. TEAM_ESCAPE): перекрас из красного. */
+.leaflet-marker-icon.event-marker.we-gold.we-gold-red:not(.we-pursuit) > span {
+  filter: hue-rotate(48deg) saturate(1.6) brightness(1.12)
+    drop-shadow(0 0 6px rgba(255, 190, 0, .9));
 }
 /* Погони: золотой вариант (из красного). */
 .leaflet-marker-icon.event-marker.we-pursuit-gold > span {
@@ -206,10 +226,20 @@ function injectStyle(): void {
     drop-shadow(0 0 8px rgba(255, 190, 0, .95));
 }
 
-/* Окно погони использует классы сайта (.map-ui__popup-event) — задаём только позицию. */
-#we-pursuit-popup { position: fixed; z-index: 2147483002; }
-#we-pursuit-popup::before,
-#we-pursuit-popup::after { display: none !important; }
+/* Окно погони — это Leaflet-тултип (сам следит за значком при зуме/сдвиге);
+   внутри используем классы сайта, поэтому вид совпадает с поп-апом трассы. */
+.leaflet-tooltip.we-pursuit-tip {
+  background: rgba(0, 0, 0, .8);
+  border: 1px solid rgb(38, 206, 213);
+  border-radius: 0;
+  box-shadow: rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0;
+  color: #f9fafb;
+  padding: 8px 10px 5px;
+  font-family: NFSWSubHeadline, Prototype, Arial, sans-serif;
+  font-size: 12.8px;
+  white-space: nowrap;
+}
+.leaflet-tooltip.we-pursuit-tip::before { display: none !important; }
 
 #we-panels {
   position: fixed; left: 14px; bottom: 14px; z-index: 2147483000;
@@ -225,7 +255,6 @@ function injectStyle(): void {
   box-shadow: rgb(68, 68, 68) 0 0 1px 0, rgba(60, 130, 120, .6) 0 0 1px 0 inset, rgb(0, 0, 0) 0 0 10px 0;
   padding: 8px 13px;
 }
-/* «Дышащие» углы убраны. */
 #we-golden-badge { display: flex; flex-direction: column; gap: 3px; }
 #we-golden-badge .we-title {
   font-size: 12px; letter-spacing: .09em; color: #ffd54a; text-transform: uppercase;
@@ -282,26 +311,22 @@ function injectStyle(): void {
 
 // -------------------------------------------------------------- работа с картой
 
-function sameCoords(a: LatLng, b: LatLng): boolean {
-  return Math.abs(a.lat - b.lat) <= COORD_EPSILON && Math.abs(a.lng - b.lng) <= COORD_EPSILON
+/** EventId маркера, если сайт его проставил (иначе undefined — не наша трасса). */
+function markerEventId(marker: LeafletMarker): number | undefined {
+  const id = marker.options?.EventId
+  return typeof id === 'number' ? id : undefined
 }
 
-function isTarget(ll: LatLng): boolean {
-  return targets.some((t) => sameCoords(t, ll))
+function isTarget(marker: LeafletMarker): boolean {
+  const id = markerEventId(marker)
+  return id !== undefined && targetEventIds.has(id)
 }
 
 function decorate(marker: LeafletMarker): void {
-  if (!enabled || !targets.length) return
-
-  let ll: LatLng
-  try {
-    ll = marker.getLatLng()
-  } catch {
-    return
-  }
+  if (!enabled) return
 
   const el = marker._icon
-  const target = isTarget(ll)
+  const target = isTarget(marker)
 
   if (!el) {
     if (target) {
@@ -317,18 +342,14 @@ function decorate(marker: LeafletMarker): void {
   if (target) {
     el.classList.add('we-gold')
     el.title = `Золотой заезд часа: ${goldenName ?? ''}`
-    try {
-      marker.setZIndexOffset(10000)
-    } catch {
-      /* ignore */
-    }
+    const id = markerEventId(marker)
+    const mode = id !== undefined ? eventById.get(id)?.EventMode : undefined
+    if (mode && RED_MODES.has(mode)) el.classList.add('we-gold-red')
+    else el.classList.remove('we-gold-red')
   } else if (el.classList.contains('we-gold') && !el.classList.contains('we-pursuit')) {
     el.classList.remove('we-gold')
-    try {
-      marker.setZIndexOffset(0)
-    } catch {
-      /* ignore */
-    }
+    el.classList.remove('we-gold-red')
+    el.removeAttribute('title')
   }
 }
 
@@ -338,53 +359,33 @@ function decorateAll(): void {
   updatePursuitGold()
 }
 
-/** Скрываем значки сайта там, где мы показываем свою погоню (совпало имя). */
+/** Скрываем значки сайта там, где мы показываем свою погоню (совпал EventId). */
 function applyHidden(): void {
   for (const marker of allMarkers) {
     const el = marker._icon
     if (!el || el.classList.contains('we-pursuit')) continue
-    let ll: LatLng
-    try {
-      ll = marker.getLatLng()
-    } catch {
-      continue
-    }
-    const hide = enabled && hiddenCoords.some((h) => sameCoords(h, ll))
-    el.style.display = hide ? 'none' : ''
+    const id = markerEventId(marker)
+    const hide = enabled && id !== undefined && hiddenEventIds.has(id)
+    const next = hide ? 'none' : ''
+    if (el.style.display !== next) el.style.display = next
   }
 }
 
 function clearHighlights(): void {
   for (const marker of allMarkers) {
-    marker._icon?.classList.remove('we-gold')
-    marker._icon?.classList.remove('we-focus')
-    try {
-      marker.setZIndexOffset(0)
-    } catch {
-      /* ignore */
-    }
+    const el = marker._icon
+    if (!el) continue
+    el.classList.remove('we-gold')
+    el.classList.remove('we-gold-red')
+    el.classList.remove('we-focus')
+    el.removeAttribute('title')
   }
-  if (focusedMarker) {
-    try {
-      focusedMarker.setZIndexOffset(0)
-    } catch {
-      /* ignore */
-    }
-    focusedMarker = null
-  }
+  for (const { marker } of pursuitMarkers) marker.closeTooltip?.()
 }
 
 /** Подсвечиваем значок трассы/погони на карте (при наведении на имя). */
 function setFocus(name: string | null): void {
   for (const marker of allMarkers) marker._icon?.classList.remove('we-focus')
-  if (focusedMarker) {
-    try {
-      focusedMarker.setZIndexOffset(0)
-    } catch {
-      /* ignore */
-    }
-    focusedMarker = null
-  }
   if (!name) return
 
   const clean = name.replace(/\s*\(TR\)\s*$/i, '').trim()
@@ -394,29 +395,21 @@ function setFocus(name: string | null): void {
 
   if (!marker) {
     const event = lastEvents.find((e) => matchesName(e.EventName, clean))
-    if (event) {
-      const ll = { lat: event.PosY, lng: event.PosX }
-      marker = allMarkers.find((m) => {
-        try {
-          return !!m._icon && m._icon.style.display !== 'none' && sameCoords(m.getLatLng(), ll)
-        } catch {
-          return false
+    if (event && event.EventId !== undefined) {
+      const id = event.EventId
+      for (const m of allMarkers) {
+        if (markerEventId(m) === id && m._icon && m._icon.style.display !== 'none') {
+          marker = m
+          break
         }
-      })
+      }
     }
   }
 
-  if (!marker || !marker._icon) return
-  marker._icon.classList.add('we-focus')
-  focusedMarker = marker
-  try {
-    marker.setZIndexOffset(20000)
-  } catch {
-    /* ignore */
-  }
+  if (marker?._icon) marker._icon.classList.add('we-focus')
 }
 
-// ------------------------------------------------------------- значки погонь
+// ------------------------------------------------------------- значки погоней
 
 function popupHtml(p: Pursuit): string {
   const cls = CLASS_ICONS[p.cls] ?? CLASS_ICONS.ALL ?? ''
@@ -431,46 +424,6 @@ function popupHtml(p: Pursuit): string {
         <div>${p.time}</div>
       </div>
     </div>`
-}
-
-let pursPopup: HTMLElement | null = null
-
-/** Окно погони: используем классы сайта, поэтому вид совпадает с поп-апом трассы. */
-function ensurePursPopup(): HTMLElement | null {
-  if (pursPopup && document.documentElement.contains(pursPopup)) return pursPopup
-  if (!document.documentElement) return null
-  const el = document.createElement('div')
-  el.id = 'we-pursuit-popup'
-  el.className = 'map-ui__popup-event popup-event'
-  el.style.border = '1px solid rgb(38, 206, 213)'
-  el.style.boxShadow = 'rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0'
-  el.style.fontSize = '12.8px'
-  el.style.fontFamily = 'NFSWSubHeadline, Prototype, Arial'
-  el.style.padding = '8px 10px 5px'
-  el.style.width = 'auto'
-  el.style.height = 'auto'
-  el.style.display = 'none'
-  document.documentElement.appendChild(el)
-  pursPopup = el
-  return el
-}
-
-function showPursPopup(p: Pursuit, marker: LeafletMarker): void {
-  const el = ensurePursPopup()
-  if (!el) return
-  el.innerHTML = popupHtml(p)
-  const icon = marker._icon
-  if (icon) {
-    const r = icon.getBoundingClientRect()
-    // Верхний левый угол окна — у правого верхнего края значка.
-    el.style.left = `${Math.round(r.right + 6)}px`
-    el.style.top = `${Math.round(r.top - 6)}px`
-  }
-  el.style.display = 'block'
-}
-
-function hidePursPopup(): void {
-  if (pursPopup) pursPopup.style.display = 'none'
 }
 
 function setupPursuits(): void {
@@ -490,14 +443,16 @@ function setupPursuits(): void {
       draggable: editMode,
       riseOnHover: true,
     })
-    marker.on?.('mouseover', () => {
-      marker._icon?.classList.add('event-marker-active')
-      showPursPopup(p, marker)
+    // Тултип Leaflet сам позиционирует и скрывает окно при зуме/сдвиге/съёме значка.
+    marker.bindTooltip?.(popupHtml(p), {
+      direction: 'auto',
+      offset: [14, -10],
+      className: 'we-pursuit-tip',
+      opacity: 1,
+      sticky: false,
     })
-    marker.on?.('mouseout', () => {
-      marker._icon?.classList.remove('event-marker-active')
-      hidePursPopup()
-    })
+    marker.on?.('mouseover', () => marker._icon?.classList.add('event-marker-active'))
+    marker.on?.('mouseout', () => marker._icon?.classList.remove('event-marker-active'))
     marker.on?.('dragend', () => {
       const ll = marker.getLatLng()
       p.lat = ll.lat
@@ -581,22 +536,27 @@ function hookLeaflet(): void {
     const original = L.marker.bind(L)
     L.marker = ((...args: unknown[]) => {
       const marker = original(...args)
-      allMarkers.push(marker)
-      queueMicrotask(() => {
-        if (!leafletMap && marker._map) leafletMap = marker._map
-        decorate(marker)
-        applyHidden()
-        if (enabled) {
-          ensurePursuitToggle()
-          setupPursuits()
-        }
-      })
+      // Отслеживаем только «живые» (на карте) маркеры: на add — начинаем, на remove — забываем.
+      if (typeof marker.on === 'function') {
+        marker.on('add', () => {
+          allMarkers.add(marker)
+          if (!leafletMap && marker._map) leafletMap = marker._map
+          decorate(marker)
+          applyHidden()
+          if (enabled) {
+            ensurePursuitToggle()
+            setupPursuits()
+          }
+        })
+        marker.on('remove', () => allMarkers.delete(marker))
+      } else {
+        allMarkers.add(marker)
+      }
       return marker
     }) as LeafletGlobal['marker']
 
     L.__weHooked = true
     console.log(LOG, 'перехват маркеров карты установлен')
-    decorateAll()
     return true
   }
 
@@ -648,9 +608,12 @@ function mmModeIcon(className: string | undefined): string | null {
   return key ? MM_MODE_ICONS[key] : null
 }
 
-function parseGoldenName(doc: Document): string | null {
-  const name = doc.querySelector('#boosted_event_name')?.textContent?.trim() ?? ''
-  return name || null
+/** Имя золотого заезда из фрагмента. found=false — фрагмент «сломан» (нет элемента). */
+function parseGolden(doc: Document): { found: boolean; name: string | null } {
+  const el = doc.querySelector('#boosted_event_name')
+  if (!el) return { found: false, name: null }
+  const name = el.textContent?.trim() ?? ''
+  return { found: true, name: name || null }
 }
 
 function parseLobbies(doc: Document): LobbyRow[] {
@@ -666,63 +629,94 @@ function parseLobbies(doc: Document): LobbyRow[] {
   return rows
 }
 
-async function fetchMatchmakingDoc(): Promise<Document> {
-  const response = await fetch(MATCHMAKING_FRAGMENT, { cache: 'no-store' })
-  const html = await response.text()
-  return new DOMParser().parseFromString(html, 'text/html')
+/** Запрос со «страховкой»: таймаут и проверка статуса (иначе сайт 500 → тихий сбой). */
+async function fetchDoc(url: string): Promise<Document> {
+  const ac = new AbortController()
+  const timer = window.setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS)
+  try {
+    const res = await fetch(url, { cache: 'no-store', signal: ac.signal })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return new DOMParser().parseFromString(await res.text(), 'text/html')
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
-async function fetchEvents(): Promise<WeEvent[]> {
-  const response = await fetch(WORLDMAP_API, { cache: 'no-store' })
-  const data = (await response.json()) as { MapRegions?: Array<{ RegionEvents?: WeEvent[] }> }
-  const list: WeEvent[] = []
-  for (const region of data.MapRegions ?? []) {
-    for (const event of region.RegionEvents ?? []) list.push(event)
+/** События карты: сначала из кэша сайта (localStorage.MapRegions), иначе сеть. */
+async function loadEvents(): Promise<WeEvent[]> {
+  try {
+    const raw = localStorage.getItem('MapRegions')
+    if (raw) {
+      const regions = JSON.parse(raw) as Array<{ RegionEvents?: WeEvent[] }>
+      const list: WeEvent[] = []
+      for (const region of regions ?? []) for (const event of region.RegionEvents ?? []) list.push(event)
+      if (list.length) return list
+    }
+  } catch {
+    /* кэш недоступен/другого формата — падаем на сеть */
   }
-  return list
+
+  const ac = new AbortController()
+  const timer = window.setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS)
+  try {
+    const res = await fetch(WORLDMAP_API, { cache: 'no-store', signal: ac.signal })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const data = (await res.json()) as { MapRegions?: Array<{ RegionEvents?: WeEvent[] }> }
+    const list: WeEvent[] = []
+    for (const region of data.MapRegions ?? []) {
+      for (const event of region.RegionEvents ?? []) list.push(event)
+    }
+    return list
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
 /** Пересчитываем состояние золотого заезда из имени и загруженных событий карты. */
 function resolveGolden(): void {
+  targetEventIds.clear()
+  goldenPursuit = null
+  goldenInApi = false
+
   if (!goldenName) {
-    targets = []
     goldenClass = null
     goldenMode = null
-    goldenPursuit = null
     return
   }
 
   // Сначала проверяем, погоня ли это (по нашему списку TE) — это важнее дубликата в API,
   // потому что сайт иногда показывает погоню как обычную гонку (например, Montezumas Check-In).
-  const pursuit = PURSUITS.find((p) => matchesName(p.name, goldenName)) ?? null
+  const pursuit = pursuitEdit.find((p) => matchesName(p.name, goldenName)) ?? null
   if (pursuit) {
     goldenPursuit = pursuit
-    targets = []
     goldenClass = pursuit.cls
     goldenMode = 'TE'
     return
   }
 
-  goldenPursuit = null
   const matched = lastEvents.filter((e) => matchesName(e.EventName, goldenName))
-  targets = matched.map((e) => ({ lat: e.PosY, lng: e.PosX }))
+  for (const e of matched) {
+    if (e.EventId !== undefined) targetEventIds.add(e.EventId)
+  }
+  goldenInApi = matched.length > 0
   goldenClass = matched.length ? matched[0].CarClass ?? null : null
   goldenMode = matched.length ? matched[0].EventMode ?? null : null
 }
 
-/** Ищем на карте события, которые на самом деле погони (совпали имена) — их значки сайта скрываем. */
+/** События карты, которые на самом деле погони (совпали имена) — их значки сайта скрываем. */
 function computeHidden(): void {
-  hiddenCoords = []
+  hiddenEventIds.clear()
   for (const e of lastEvents) {
-    if (PURSUITS.some((p) => matchesName(p.name, e.EventName))) {
-      hiddenCoords.push({ lat: e.PosY, lng: e.PosX })
-    }
+    if (e.EventId === undefined) continue
+    if (pursuitEdit.some((p) => matchesName(p.name, e.EventName))) hiddenEventIds.add(e.EventId)
   }
 }
 
 async function updateEvents(): Promise<void> {
   try {
-    lastEvents = await fetchEvents()
+    lastEvents = await loadEvents()
+    eventById.clear()
+    for (const e of lastEvents) if (e.EventId !== undefined) eventById.set(e.EventId, e)
     computeHidden()
     resolveGolden()
     decorateAll()
@@ -733,13 +727,28 @@ async function updateEvents(): Promise<void> {
 
 async function updateGoldenAndLobbies(): Promise<void> {
   try {
-    const doc = await fetchMatchmakingDoc()
-    goldenName = goldenOverrideFromUrl() ?? parseGoldenName(doc)
+    const doc = await fetchDoc(MATCHMAKING_FRAGMENT)
+    const override = goldenOverrideFromUrl()
+    if (override) {
+      goldenName = override
+      goldenStale = false
+    } else {
+      const golden = parseGolden(doc)
+      if (golden.found) {
+        // Элемент есть: либо имя буста, либо пусто (буста сейчас нет).
+        goldenName = golden.name
+        goldenStale = false
+      } else {
+        // Элемента нет — сайт отдал не тот фрагмент: не сбрасываем прошлое значение.
+        goldenStale = true
+      }
+    }
     lobbies = parseLobbies(doc)
     resolveGolden()
     decorateAll()
   } catch (error) {
     console.warn(LOG, 'не удалось обновить «золотой заезд»/лобби', error)
+    goldenStale = true
   } finally {
     renderGolden()
     renderLobbies()
@@ -810,6 +819,15 @@ function ensurePanels(): HTMLElement | null {
   const lList = document.createElement('div')
   lList.className = 'we-lobby-list'
   lList.id = 'we-lobby-list'
+  // Делегирование: строки пересоздаются, а слушатель на контейнере живёт.
+  lList.addEventListener('mouseover', (e) => {
+    const row = (e.target as HTMLElement | null)?.closest('.we-lobby-name')
+    if (row) setFocus(row.textContent)
+  })
+  lList.addEventListener('mouseout', (e) => {
+    const row = (e.target as HTMLElement | null)?.closest('.we-lobby-name')
+    if (row && !row.contains(e.relatedTarget as Node | null)) setFocus(null)
+  })
   lobby.append(lTitle, lList)
 
   container.append(golden, lobby)
@@ -828,11 +846,17 @@ function renderGolden(): void {
   const el = ensurePanels()
   if (!el) return
 
-  const text = el.querySelector('#we-golden-name')
+  const text = el.querySelector<HTMLElement>('#we-golden-name')
   if (text) {
     if (!goldenName) text.textContent = '—'
     else if (goldenPursuit) text.textContent = `${goldenName} (TE)`
     else text.textContent = goldenName
+    text.style.opacity = goldenStale ? '0.5' : ''
+    text.title = goldenStale
+      ? 'Нет связи с сайтом — показано последнее известное значение'
+      : !goldenName || goldenPursuit || goldenInApi
+        ? ''
+        : 'Трассы нет в текущих событиях карты (возможно, новая или не в текущей ротации)'
   }
 
   const icons = el.querySelectorAll<HTMLImageElement>('#we-golden-badge .we-ico')
@@ -843,11 +867,19 @@ function renderGolden(): void {
   applyPanelState()
 }
 
+let lobbySignature = ''
+
 function renderLobbies(): void {
   const el = ensurePanels()
   if (!el) return
-  const list = el.querySelector('#we-lobby-list')
+  const list = el.querySelector<HTMLElement>('#we-lobby-list')
   if (!list) return
+
+  // Не пересобираем DOM без изменения — не сбиваем наведение/скролл.
+  const signature = lobbies.map((r) => `${r.name}|${r.classIcon ?? ''}|${r.modeIcon ?? ''}`).join(';')
+  if (signature === lobbySignature && list.childElementCount > 0) return
+  lobbySignature = signature
+  setFocus(null)
   list.textContent = ''
 
   if (!lobbies.length) {
@@ -870,8 +902,6 @@ function renderLobbies(): void {
     const name = document.createElement('span')
     name.className = 'we-lobby-name we-click'
     name.textContent = row.name
-    name.addEventListener('mouseenter', () => setFocus(row.name))
-    name.addEventListener('mouseleave', () => setFocus(null))
 
     rowEl.append(classImg, modeImg, name)
     list.appendChild(rowEl)
@@ -904,7 +934,7 @@ function ensureEditPanel(): HTMLElement | null {
   el.id = 'we-edit'
 
   const title = document.createElement('h3')
-  title.textContent = 'Калибровка погонь'
+  title.textContent = 'Калибровка погоней'
 
   const hint = document.createElement('div')
   hint.className = 'we-edit-hint'
@@ -1002,6 +1032,14 @@ function setEnabled(value: boolean): void {
 
 let stateReceived = false
 
+/** Синхронная подсказка состояния из dataset (мост пишет её на document_start). */
+function datasetState(): boolean | null {
+  const raw = document.documentElement?.dataset?.weEnabled
+  if (raw === '1') return true
+  if (raw === '0') return false
+  return null
+}
+
 function listenForState(): void {
   window.addEventListener('message', (event) => {
     if (event.origin !== location.origin) return
@@ -1012,22 +1050,78 @@ function listenForState(): void {
       setEnabled(data.enabled !== false)
     }
   })
-  // Спрашиваем состояние, пока мост не ответит (он мог ещё не встать на document_start).
+
+  const hint = datasetState()
+  if (hint !== null) {
+    stateReceived = true
+    setEnabled(hint)
+  }
+
   const request = (): void => window.postMessage({ source: MSG_SOURCE, type: 'request' }, '*')
   request()
-  const timer = window.setInterval(() => {
+  // Частые опросы в начале…
+  const fast = window.setInterval(() => {
     if (stateReceived) {
-      window.clearInterval(timer)
+      window.clearInterval(fast)
       return
     }
     request()
   }, 500)
-  window.setTimeout(() => window.clearInterval(timer), 15000)
+  // …и редкий «вечный» повтор, если мост так и не ответил (не застреваем на enabled=true).
+  window.setTimeout(() => {
+    window.clearInterval(fast)
+    if (stateReceived) return
+    const slow = window.setInterval(() => {
+      request()
+      if (stateReceived) window.clearInterval(slow)
+    }, 30000)
+  }, 15000)
 }
 
 // -------------------------------------------------------------------- запуск
 
+/** Панель-подсказка на www-хосте (там фрагмент сайта недоступен из-за CORS). */
+function renderWwwHint(): void {
+  injectStyle()
+  if (!document.documentElement) return
+  const el = document.createElement('div')
+  el.className = 'we-panel'
+  el.style.cssText =
+    'position:fixed;left:14px;bottom:14px;z-index:2147483000;max-width:340px;font-family:NFSWSubHeadline,Prototype,Arial,sans-serif;'
+  el.innerHTML =
+    '★ Золотой заезд часа работает на странице <a href="https://world-evolved.ru/worldmap/" style="color:#7fdcff">world-evolved.ru/worldmap</a>'
+  document.documentElement.appendChild(el)
+}
+
+let lobbyTimer = 0
+let eventsTimer = 0
+
+function startPolling(): void {
+  if (lobbyTimer || document.hidden) return
+  lobbyTimer = window.setInterval(() => void updateGoldenAndLobbies(), REFRESH_LOBBY_MS)
+  eventsTimer = window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
+}
+
+function stopPolling(): void {
+  if (lobbyTimer) {
+    window.clearInterval(lobbyTimer)
+    lobbyTimer = 0
+  }
+  if (eventsTimer) {
+    window.clearInterval(eventsTimer)
+    eventsTimer = 0
+  }
+}
+
+async function refresh(): Promise<void> {
+  await Promise.all([updateEvents(), updateGoldenAndLobbies()])
+}
+
 function init(): void {
+  if (location.hostname === 'www.world-evolved.ru') {
+    renderWwwHint()
+    return
+  }
   if (editMode) {
     pursuitsShown = true
     const w = window as unknown as {
@@ -1043,18 +1137,42 @@ function init(): void {
   ensurePanels()
   ensurePursuitToggle()
   if (editMode) renderEditPanel()
+  // Диагностика: ?we-debug=1 — посмотреть, какие EventId сейчас подсвечены.
+  if (new URLSearchParams(location.search).has('we-debug')) {
+    ;(window as unknown as { __weGold?: () => unknown }).__weGold = () =>
+      [...allMarkers]
+        .filter((m) => m._icon?.classList.contains('we-gold'))
+        .map((m) => ({ id: markerEventId(m), title: m._icon?.title ?? '' }))
+  }
   applyPanelState()
 
-  void (async () => {
-    await Promise.all([updateEvents(), updateGoldenAndLobbies()])
-  })()
-  window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
-  window.setInterval(() => void updateGoldenAndLobbies(), REFRESH_LOBBY_MS)
-  // Панель настроек карты и карта могут появиться позже — добиваем настройку.
+  // Сайт сам сообщает о конце рендера событий — мгновенно перекрашиваем после смены ротации.
+  window.addEventListener('onEventsRendered', () => {
+    decorateAll()
+    if (enabled) {
+      ensurePursuitToggle()
+      setupPursuits()
+    }
+  })
+
+  void refresh()
+  startPolling()
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopPolling()
+    } else {
+      startPolling()
+      void refresh()
+    }
+  })
+
+  // Страховка: панель настроек и слой погоней могли появиться позже.
   window.setInterval(() => {
-    if (enabled) ensurePursuitToggle()
-    setupPursuits()
-  }, 1000)
+    if (enabled) {
+      ensurePursuitToggle()
+      setupPursuits()
+    }
+  }, RESYNC_MS)
 }
 
 init()
