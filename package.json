@@ -1,7 +1,7 @@
 {
   "name": "world-evolved-golden-track",
   "private": true,
-  "version": "0.4.17",
+  "version": "0.4.18",
   "type": "module",
   "description": "Расширение Chrome: подсвечивает на карте мира трассу «Золотого заезда часа» (world-evolved.ru).",
   "scripts": {
@@ -9,6 +9,7 @@
     "icons": "powershell -ExecutionPolicy Bypass -File scripts/make-icons.ps1",
     "build": "tsc --noEmit && vite build",
     "zip": "node scripts/zip.mjs",
+    "userscript": "node scripts/build-userscript.mjs",
     "backup": "node scripts/backup.mjs",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit"

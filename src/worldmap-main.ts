@@ -204,8 +204,28 @@ function abortAllInFlight(): void {
 
 const STYLE_ID = 'we-golden-style'
 
+/** Выполнить колбэк, когда появится documentElement (при document-start его может ещё не быть). */
+function whenDomReady(callback: () => void): void {
+  if (document.documentElement) {
+    callback()
+    return
+  }
+  const timer = window.setInterval(() => {
+    if (document.documentElement) {
+      window.clearInterval(timer)
+      callback()
+    }
+  }, 10)
+}
+
 function injectStyle(): void {
   if (document.getElementById(STYLE_ID)) return
+  const root = document.head || document.documentElement
+  if (!root) {
+    // DOM ещё не готов (например, userscript на document-start) — повторим позже.
+    whenDomReady(injectStyle)
+    return
+  }
   const style = document.createElement('style')
   style.id = STYLE_ID
   style.textContent = `
@@ -338,7 +358,7 @@ function injectStyle(): void {
 }
 #we-edit button:hover { background: #374151; }
 `
-  ;(document.head || document.documentElement).appendChild(style)
+  ;root.appendChild(style)
 }
 
 // -------------------------------------------------------------- работа с картой

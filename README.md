@@ -40,6 +40,25 @@
    **Загрузить распакованное расширение** — выбери распакованную папку.
 4. Открой [`https://world-evolved.ru/worldmap/`](https://world-evolved.ru/worldmap/).
 
+> Расширение использует `world: "MAIN"` в манифесте, поэтому нужен **Chrome/Edge 111+**.
+> На более старых браузерах (например, Windows 7 с Chrome 109) и в Firefox используйте
+> **userscript-версию** — см. ниже.
+
+## Вариант без расширения (userscript)
+
+Отдельная версия в виде userscript — работает в **Firefox, Chrome, Edge, Opera, Brave**
+(через Tampermonkey/Violentmonkey/Greasemonkey и т. п.) и на старых браузерах, где
+`world: "MAIN"` не поддерживается.
+
+1. Поставьте менеджер userscript (один раз): **Tampermonkey** или **Violentmonkey**
+   (Chrome Web Store) либо **Tampermonkey/Greasemonkey** (addons.mozilla.org для Firefox).
+2. Откройте файл [`world-evolved-golden-track.user.js`](https://raw.githubusercontent.com/TerrForCriss/world-evolved-golden-track/main/world-evolved-golden-track.user.js)
+   — менеджер предложит установку, нажмите **«Установить»**.
+3. Откройте [`https://world-evolved.ru/worldmap/`](https://world-evolved.ru/worldmap/).
+
+Вместо значка расширения включение/выключение — кнопкой **★ ЗЗЧ** в правом нижнем углу карты.
+Дальше менеджер сам обновляет userscript (по `@updateURL`).
+
 ## Сборка из исходников (для разработки)
 
 ```powershell
@@ -59,6 +78,7 @@ npm run typecheck  # проверка типов
 npm run build      # production-сборка в dist/
 npm run icons      # перегенерировать иконки из иконки игры (WEX.exe)
 npm run zip        # упаковать dist в ZIP (имя с версией, без sourcemap)
+npm run userscript # собрать userscript-версию (world-evolved-golden-track.user.js)
 npm run backup     # бэкап версии в backups/ (исходники + dist)
 npm run smoke      # проверить, что публичные эндпоинты сайта отдают ожидаемое
 ```
@@ -160,6 +180,7 @@ powershell -ExecutionPolicy Bypass -File scripts/make-icons.ps1 -ExePath "D:\pat
 world-evolved-golden-track/
 ├─ manifest.config.ts     # манифест (action, background, content scripts)
 ├─ vite.config.ts         # Vite + CRXJS
+├─ world-evolved-golden-track.user.js  # собранная userscript-версия
 ├─ src/
 │  ├─ worldmap-main.ts    # MAIN-мир: перехват Leaflet, данные, подсветка, панель
 │  ├─ bridge.ts           # изолированный мир: chrome.storage → window.postMessage
