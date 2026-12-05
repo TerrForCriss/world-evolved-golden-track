@@ -225,21 +225,7 @@ function injectStyle(): void {
   box-shadow: rgb(68, 68, 68) 0 0 1px 0, rgba(60, 130, 120, .6) 0 0 1px 0 inset, rgb(0, 0, 0) 0 0 10px 0;
   padding: 8px 13px;
 }
-/* «Дышащие» углы панелей — тонкая линия по рамке, без квадратов. */
-.we-corners { position: absolute; inset: 0; pointer-events: none; }
-.we-corner {
-  position: absolute; width: 10px; height: 10px;
-  border: 0 solid rgb(38, 206, 213);
-  animation: we-corner-breathe 2.4s ease-in-out infinite;
-}
-.we-corner-0 { top: -1px; left: -1px; border-top-width: 1px; border-left-width: 1px; }
-.we-corner-1 { top: -1px; right: -1px; border-top-width: 1px; border-right-width: 1px; }
-.we-corner-2 { bottom: -1px; left: -1px; border-bottom-width: 1px; border-left-width: 1px; }
-.we-corner-3 { bottom: -1px; right: -1px; border-bottom-width: 1px; border-right-width: 1px; }
-@keyframes we-corner-breathe {
-  0%, 100% { opacity: .25; }
-  50%      { opacity: 1; }
-}
+/* «Дышащие» углы убраны. */
 #we-golden-badge { display: flex; flex-direction: column; gap: 3px; }
 #we-golden-badge .we-title {
   font-size: 12px; letter-spacing: .09em; color: #ffd54a; text-transform: uppercase;
@@ -476,8 +462,14 @@ function setupPursuits(): void {
       draggable: editMode,
       riseOnHover: true,
     })
-    marker.on?.('mouseover', () => showPursPopup(p, marker))
-    marker.on?.('mouseout', () => hidePursPopup())
+    marker.on?.('mouseover', () => {
+      marker._icon?.classList.add('event-marker-active')
+      showPursPopup(p, marker)
+    })
+    marker.on?.('mouseout', () => {
+      marker._icon?.classList.remove('event-marker-active')
+      hidePursPopup()
+    })
     marker.on?.('dragend', () => {
       const ll = marker.getLatLng()
       p.lat = ll.lat
@@ -730,17 +722,6 @@ function makeIcon(): HTMLImageElement {
   return img
 }
 
-function addCorners(panel: HTMLElement): void {
-  const wrap = document.createElement('span')
-  wrap.className = 'we-corners'
-  for (let i = 0; i < 4; i++) {
-    const c = document.createElement('span')
-    c.className = `we-corner we-corner-${i}`
-    wrap.appendChild(c)
-  }
-  panel.appendChild(wrap)
-}
-
 function setIcon(img: HTMLImageElement | null, url: string | null): void {
   if (!img) return
   if (url) {
@@ -779,7 +760,6 @@ function ensurePanels(): HTMLElement | null {
   gText.addEventListener('mouseleave', () => setFocus(null))
   gName.append(gClass, gMode, gText)
   golden.append(gTitle, gName)
-  addCorners(golden)
 
   const lobby = document.createElement('div')
   lobby.id = 'we-lobby'
@@ -791,7 +771,6 @@ function ensurePanels(): HTMLElement | null {
   lList.className = 'we-lobby-list'
   lList.id = 'we-lobby-list'
   lobby.append(lTitle, lList)
-  addCorners(lobby)
 
   container.append(golden, lobby)
   document.documentElement.appendChild(container)
