@@ -27,7 +27,15 @@
    - **background** (`src/background.ts`) — по клику на значок переключает флаг и обновляет значок;
    - **bridge** (`src/bridge.ts`, изолированный мир) — читает флаг из `chrome.storage` и передаёт его в page-скрипт через `window.postMessage` (MAIN-мир не имеет доступа к `chrome.*` API).
 
-## Установка
+## Установка (для игроков)
+
+1. Открой раздел **Releases** и скачай ZIP последней версии.
+2. Распакуй ZIP в любую папку.
+3. В Chrome открой `chrome://extensions`, включи **Режим разработчика** и нажми
+   **Загрузить распакованное расширение** — выбери распакованную папку.
+4. Открой [`https://world-evolved.ru/worldmap/`](https://world-evolved.ru/worldmap/).
+
+## Сборка из исходников (для разработки)
 
 ```powershell
 npm install
