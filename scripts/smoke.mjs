@@ -1,7 +1,12 @@
-// Быстрая проверка, что публичные эндпоинты сайта ещё отдают то, на что опирается расширение.
+// Быстрая проверка, что публичные эндпоинты сайта ещё отдают то, на что опирается расширение,
+// и что собранный userscript содержит нужные метаданные.
 // Запуск: npm run smoke
 // Ловит изменения чужого API/DOM до того, как о них сообщат игроки.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MATCHMAKING_FRAGMENT = 'https://world-evolved.ru/stats/matchmaking/?raw=y'
 const WORLDMAP_API = 'https://core.world-evolved.ru:9000/WorldMap'
 
@@ -37,6 +42,23 @@ async function main() {
     check('worldmap: ключи события', missing.length === 0, missing.length ? `нет: ${missing.join(', ')}` : 'все на месте')
   } catch (e) {
     check('worldmap: доступен', false, String(e))
+  }
+
+  // 3) Userscript: проверяем собранный файл (если он есть).
+  const usPath = resolve(root, 'world-evolved-golden-track.user.js')
+  if (!existsSync(usPath)) {
+    console.warn('⚠ userscript не собран — запусти: npm run userscript')
+  } else {
+    const js = readFileSync(usPath, 'utf8')
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+    check('userscript: версия совпадает', js.includes(`@version      ${pkg.version}`), pkg.version)
+    check('userscript: @match world-evolved.ru', js.includes('// @match        https://world-evolved.ru/worldmap*'))
+    check('userscript: @match www', js.includes('// @match        https://www.world-evolved.ru/worldmap*'))
+    check('userscript: @run-at document-start', js.includes('// @run-at       document-start'))
+    check('userscript: @grant none', js.includes('// @grant        none'))
+    check('userscript: кнопка we-us-toggle', js.includes('we-us-toggle'))
+    check('userscript: нет sourceMappingURL', !js.includes('sourceMappingURL'))
+    check('userscript: AbortController и EventId', js.includes('AbortController') && js.includes('EventId'))
   }
 
   const failed = checks.filter((c) => !c.ok)

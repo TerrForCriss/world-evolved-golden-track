@@ -59,6 +59,9 @@
 Вместо значка расширения включение/выключение — кнопкой **★ ЗЗЧ** в правом нижнем углу карты.
 Дальше менеджер сам обновляет userscript (по `@updateURL`).
 
+> Состояние «включено/выключено» у расширения и у userscript хранится **раздельно**
+> (`chrome.storage` и `localStorage`) и не синхронизируется — это альтернативные варианты.
+
 ## Сборка из исходников (для разработки)
 
 ```powershell
@@ -78,7 +81,8 @@ npm run typecheck  # проверка типов
 npm run build      # production-сборка в dist/
 npm run icons      # перегенерировать иконки из иконки игры (WEX.exe)
 npm run zip        # упаковать dist в ZIP (имя с версией, без sourcemap)
-npm run userscript # собрать userscript-версию (world-evolved-golden-track.user.js)
+npm run userscript # собрать расширение и userscript-версию (world-evolved-golden-track.user.js)
+npm run release    # build + ZIP + userscript за один раз
 npm run backup     # бэкап версии в backups/ (исходники + dist)
 npm run smoke      # проверить, что публичные эндпоинты сайта отдают ожидаемое
 ```
