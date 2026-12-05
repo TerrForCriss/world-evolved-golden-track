@@ -205,20 +205,8 @@ function injectStyle(): void {
     drop-shadow(0 0 8px rgba(255, 190, 0, .95));
 }
 
-/* Подсказка погони — в стиле поп-апа трассы на сайте. */
-.we-pursuit-tip { background: transparent; border: 0; box-shadow: none; padding: 0; }
-.we-pursuit-tip::before { display: none; }
-.we-tip {
-  background: rgba(0, 0, 0, .8); color: rgb(221, 221, 221);
-  border: 1px solid rgb(38, 206, 213);
-  box-shadow: rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0;
-  padding: 10px; width: 190px;
-  font-family: NFSWSubHeadline, Prototype, Arial;
-}
-.we-tip img { width: 22px; height: 22px; }
-.we-tip-h { display: flex; align-items: center; gap: 6px; font-size: 16px; letter-spacing: .5px; text-transform: uppercase; color: rgb(221, 221, 221); }
-.we-tip-r { display: flex; align-items: center; gap: 6px; color: #ff8a8a; font-size: 12.8px; letter-spacing: .5px; text-transform: uppercase; margin-top: 4px; }
-.we-tip-l { color: rgb(221, 221, 221); font-size: 12.8px; letter-spacing: .5px; margin-top: 4px; }
+/* Окно погони использует классы сайта (.map-ui__popup-event) — задаём только позицию. */
+#we-pursuit-popup { position: fixed; z-index: 2147483002; }
 
 #we-panels {
   position: fixed; left: 14px; bottom: 14px; z-index: 2147483000;
@@ -232,20 +220,20 @@ function injectStyle(): void {
   box-shadow: 0 6px 22px rgba(0, 0, 0, .5);
   padding: 8px 13px;
 }
-/* «Дышащие» углы панелей */
+/* «Дышащие» углы панелей — тонкая линия по рамке, без квадратов. */
 .we-corners { position: absolute; inset: 0; pointer-events: none; }
 .we-corner {
-  position: absolute; width: 9px; height: 9px;
-  border: 0 solid rgba(38, 206, 213, 1);
-  animation: we-corner-breathe 2.2s ease-in-out infinite;
+  position: absolute; width: 10px; height: 10px;
+  border: 0 solid rgb(38, 206, 213);
+  animation: we-corner-breathe 2.4s ease-in-out infinite;
 }
-.we-corner-0 { top: -2px; left: -2px; border-top-width: 2px; border-left-width: 2px; }
-.we-corner-1 { top: -2px; right: -2px; border-top-width: 2px; border-right-width: 2px; }
-.we-corner-2 { bottom: -2px; left: -2px; border-bottom-width: 2px; border-left-width: 2px; }
-.we-corner-3 { bottom: -2px; right: -2px; border-bottom-width: 2px; border-right-width: 2px; }
+.we-corner-0 { top: -1px; left: -1px; border-top-width: 1px; border-left-width: 1px; }
+.we-corner-1 { top: -1px; right: -1px; border-top-width: 1px; border-right-width: 1px; }
+.we-corner-2 { bottom: -1px; left: -1px; border-bottom-width: 1px; border-left-width: 1px; }
+.we-corner-3 { bottom: -1px; right: -1px; border-bottom-width: 1px; border-right-width: 1px; }
 @keyframes we-corner-breathe {
-  0%, 100% { opacity: .45; box-shadow: 0 0 2px rgba(38, 206, 213, .4); }
-  50%      { opacity: 1;   box-shadow: 0 0 7px rgba(38, 206, 213, .95); }
+  0%, 100% { opacity: .25; }
+  50%      { opacity: 1; }
 }
 #we-golden-badge { display: flex; flex-direction: column; gap: 3px; }
 #we-golden-badge .we-title {
@@ -411,13 +399,54 @@ function setFocus(name: string | null): void {
 
 // ------------------------------------------------------------- значки погонь
 
-function tipHtml(p: Pursuit): string {
+function popupHtml(p: Pursuit): string {
   const cls = CLASS_ICONS[p.cls] ?? CLASS_ICONS.ALL ?? ''
-  return `<div class="we-tip">
-    <div class="we-tip-h"><img src="${cls}" alt=""><span>${p.name} (TE)</span></div>
-    <div class="we-tip-r"><img src="${PURSUIT_ICON}" alt=""><span>Погоня</span></div>
-    <div class="we-tip-l">${p.km.toFixed(1)} км · ${p.time}</div>
-  </div>`
+  return `<div class="map-ui__popup-event__header">
+      <img class="map-ui__popup-event__header-car-class-icon" src="${cls}" width="24px" alt="">
+      <div class="map-ui__popup-event__header_marque"><span class="map-ui__popup-event__header_marque-name">${p.name} (TE)</span></div>
+    </div>
+    <div class="map-ui__popup-event__info">
+      <div class="map-ui__popup-event__info_text" style="margin-left:auto">
+        <div>ПОГОНЯ</div>
+        <div>${p.km.toFixed(1)} KM</div>
+        <div>${p.time}</div>
+      </div>
+    </div>`
+}
+
+let pursPopup: HTMLElement | null = null
+
+/** Окно погони: используем классы сайта, поэтому вид совпадает с поп-апом трассы. */
+function ensurePursPopup(): HTMLElement | null {
+  if (pursPopup && document.documentElement.contains(pursPopup)) return pursPopup
+  if (!document.documentElement) return null
+  const el = document.createElement('div')
+  el.id = 'we-pursuit-popup'
+  el.className = 'map-ui__popup-event popup-event'
+  el.style.border = '1px solid rgb(38, 206, 213)'
+  el.style.boxShadow = 'rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0'
+  el.style.display = 'none'
+  document.documentElement.appendChild(el)
+  pursPopup = el
+  return el
+}
+
+function showPursPopup(p: Pursuit, marker: LeafletMarker): void {
+  const el = ensurePursPopup()
+  if (!el) return
+  el.innerHTML = popupHtml(p)
+  const icon = marker._icon
+  if (icon) {
+    const r = icon.getBoundingClientRect()
+    // Верхний левый угол окна — у правого верхнего края значка.
+    el.style.left = `${Math.round(r.right + 6)}px`
+    el.style.top = `${Math.round(r.top - 6)}px`
+  }
+  el.style.display = 'block'
+}
+
+function hidePursPopup(): void {
+  if (pursPopup) pursPopup.style.display = 'none'
 }
 
 function setupPursuits(): void {
@@ -437,12 +466,8 @@ function setupPursuits(): void {
       draggable: editMode,
       riseOnHover: true,
     })
-    marker.bindTooltip?.(tipHtml(p), {
-      direction: 'right',
-      offset: [24, -18],
-      className: 'we-pursuit-tip',
-      opacity: 1,
-    })
+    marker.on?.('mouseover', () => showPursPopup(p, marker))
+    marker.on?.('mouseout', () => hidePursPopup())
     marker.on?.('dragend', () => {
       const ll = marker.getLatLng()
       p.lat = ll.lat
@@ -901,7 +926,7 @@ function renderEditPanel(): void {
   const list = el.querySelector('#we-edit-list')
   if (list) {
     list.textContent = ''
-    pursuitEdit.forEach((p, idx) => {
+    pursuitEdit.forEach((p) => {
       const row = document.createElement('div')
       row.className = 'we-edit-row'
 
@@ -909,7 +934,6 @@ function renderEditPanel(): void {
       input.value = p.name
       input.addEventListener('input', () => {
         p.name = input.value
-        pursuitMarkers[idx]?.marker.setTooltipContent?.(tipHtml(p))
       })
 
       const code = document.createElement('code')
