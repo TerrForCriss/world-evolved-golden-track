@@ -215,9 +215,12 @@ function injectStyle(): void {
 }
 .we-panel {
   position: relative;
-  background: rgba(0, 0, 0, .8); color: #f9fafb;
+  background-color: rgba(0, 0, 0, .8);
+  background-image: radial-gradient(at 0% 0%, rgba(50, 100, 65, .2) 15%, rgba(10, 30, 15, .1), rgba(50, 100, 65, .2));
+  color: #f9fafb;
   border: 1px solid rgb(38, 206, 213);
-  box-shadow: rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0;
+  border-radius: 3px;
+  box-shadow: rgb(51, 51, 51) 0 0 2px 0;
   padding: 8px 13px;
 }
 /* «Дышащие» углы панелей — тонкая линия по рамке, без квадратов. */
@@ -405,7 +408,7 @@ function popupHtml(p: Pursuit): string {
       <img class="map-ui__popup-event__header-car-class-icon" src="${cls}" width="24px" alt="">
       <div class="map-ui__popup-event__header_marque"><span class="map-ui__popup-event__header_marque-name">${p.name} (TE)</span></div>
     </div>
-    <div class="map-ui__popup-event__info">
+    <div class="map-ui__popup-event__info" style="margin-bottom:0">
       <div class="map-ui__popup-event__info_text" style="margin-left:auto">
         <div>ПОГОНЯ</div>
         <div>${p.km.toFixed(1)} KM</div>
@@ -425,6 +428,9 @@ function ensurePursPopup(): HTMLElement | null {
   el.className = 'map-ui__popup-event popup-event'
   el.style.border = '1px solid rgb(38, 206, 213)'
   el.style.boxShadow = 'rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0'
+  el.style.fontSize = '12.8px'
+  el.style.fontFamily = 'NFSWSubHeadline, Prototype, Arial'
+  el.style.padding = '10px 10px 5px'
   el.style.display = 'none'
   document.documentElement.appendChild(el)
   pursPopup = el
