@@ -3,14 +3,13 @@
  *
  * Content script в MAIN-мире страницы карты мира world-evolved.ru.
  *
- * Делает на карте:
- *  1) подсвечивает трассу «Золотого заезда часа» (данные со страницы «Поиск гонок»);
- *  2) показывает плашку золотого заезда (класс + тип трассы + имя);
- *  3) показывает живой список открытых лобби (как на странице «Поиск гонок»);
- *  4) по клику на имя трассы центрирует карту и подсвечивает её значок.
+ *  1) подсвечивает трассу «Золотого заезда часа»;
+ *  2) плашка золотого заезда (класс + тип + имя);
+ *  3) живой список открытых лобби;
+ *  4) свои значки «погонь» (Team Escape) на карте + переключатель «ПОГОНИ» в настройках;
+ *  5) наведение на имя трассы — значок увеличивается и «дышит».
  *
- * Состояние включено/выключено приходит из расширения (фон + изолированный скрипт-мост)
- * через window.postMessage: MAIN-мир не имеет доступа к chrome.* API.
+ * Состояние включено/выключено приходит из расширения (фон + мост) через window.postMessage.
  */
 
 const MATCHMAKING_FRAGMENT = 'https://world-evolved.ru/stats/matchmaking/?raw=y'
@@ -34,13 +33,14 @@ const CLASS_ICONS: Record<string, string> = {
   X: `${CLASS_ICON_BASE}X-dfc02453.png`,
 }
 
-// Значки со страницы «Поиск гонок» (классы и типы трасс).
+// Значки со страницы «Поиск гонок».
 const MM_IMG = 'https://world-evolved.ru/templates/statistics/images/'
+const PURSUIT_ICON = `${MM_IMG}gamemode/PURSUIT_MP.png`
 const GAMEMODE_ICONS: Record<string, string> = {
   SPRINT: `${MM_IMG}gamemode/SPRINT.png`,
   CIRCUIT: `${MM_IMG}gamemode/CIRCUIT.png`,
   DRAG: `${MM_IMG}gamemode/DRAG.png`,
-  TE: `${MM_IMG}gamemode/PURSUIT_MP.png`,
+  TE: PURSUIT_ICON,
 }
 const MM_MODE_ICONS: Record<string, string> = {
   'icon-gamemode-sprint': GAMEMODE_ICONS.SPRINT,
@@ -51,6 +51,34 @@ const MM_MODE_ICONS: Record<string, string> = {
   'icon-gamemode-interceptor': `${MM_IMG}gamemode/INTERCEPTOR.png`,
   'icon-gamemode-meeting_place': `${MM_IMG}gamemode/MEETINGPLACE.png`,
 }
+
+interface Pursuit {
+  name: string
+  km: number
+  time: string
+  cls: string
+  lat: number
+  lng: number
+}
+
+// Трассы погонь (Team Escape) — координаты сняты с карты мира.
+const PURSUITS: Pursuit[] = [
+  { name: 'COMPROMISED', km: 19.09, time: '7:30', cls: 'B', lat: 879.1, lng: 1852.0 },
+  { name: 'HIGH STAKES', km: 7.35, time: '3:30', cls: 'ALL', lat: 620.6, lng: 2569.2 },
+  { name: 'HOTEL HEIST', km: 18.0, time: '7:30', cls: 'ALL', lat: -547.4, lng: 3820.9 },
+  { name: 'TRIP AROUND', km: 26.32, time: '10:30', cls: 'C', lat: -1186.0, lng: 3368.9 },
+  { name: 'OUTLAWS', km: 13.57, time: '6:00', cls: 'D', lat: 148.9, lng: 4205.5 },
+  { name: 'MONTEZUMAS CHECK-IN', km: 11.9, time: '4:40', cls: 'ALL', lat: 1860.4, lng: 3098.7 },
+  { name: 'OVERHEAT', km: 31.7, time: '9:30', cls: 'X', lat: 1332.1, lng: 3144.4 },
+  { name: 'ALL IN', km: 11.38, time: '4:45', cls: 'E', lat: 1444.1, lng: 3964.0 },
+  { name: 'LATE DEPARTURE', km: 16.49, time: '6:30', cls: 'A', lat: -712.5, lng: 5199.3 },
+  { name: 'UNDERGROUND', km: 8.16, time: '4:00', cls: 'ALL', lat: 29.6, lng: 5695.3 },
+  { name: 'HOME RUN', km: 15.65, time: '6:30', cls: 'C', lat: 2214.5, lng: 6732.6 },
+  { name: 'CAMPING GONE WRONG', km: 14.76, time: '6:10', cls: 'ALL', lat: 1700.3, lng: 6944.7 },
+  { name: 'MOST WANTED', km: 17.08, time: '6:45', cls: 'S', lat: 1090.6, lng: 7565.2 },
+]
+
+const PURSUIT_SPAN_STYLE = `width:45px;height:45px;border-radius:50%;display:block;position:relative;background-image:url(${PURSUIT_ICON});background-repeat:no-repeat;background-size:contain;`
 
 interface WeEvent {
   EventName: string
@@ -67,14 +95,27 @@ interface LatLng {
   lng: number
 }
 
+interface LeafletMapLike {
+  addLayer(layer: unknown): unknown
+  removeLayer(layer: unknown): unknown
+}
+
+interface LeafletLayerGroup {
+  addLayer(layer: unknown): unknown
+}
+
 interface LeafletMarker {
   _icon?: HTMLElement | null
+  _map?: LeafletMapLike
   getLatLng(): LatLng
   setZIndexOffset(offset: number): void
+  bindTooltip?(content: string, options?: unknown): LeafletMarker
 }
 
 interface LeafletGlobal {
   marker: (...args: unknown[]) => LeafletMarker
+  divIcon?: (options: unknown) => unknown
+  layerGroup?: () => LeafletLayerGroup
   __weHooked?: boolean
 }
 
@@ -91,11 +132,18 @@ let enabled = true
 let goldenName: string | null = null
 let goldenClass: string | null = null
 let goldenMode: string | null = null
+let goldenPursuit: Pursuit | null = null
 let targets: LatLng[] = []
 let notFound = false
 
 let lastEvents: WeEvent[] = []
 let lobbies: LobbyRow[] = []
+
+let leafletMap: LeafletMapLike | null = null
+let pursuitLayer: LeafletLayerGroup | null = null
+let pursuitLayerOnMap = false
+let pursuitsShown = true
+const pursuitMarkers: Array<{ p: Pursuit; marker: LeafletMarker }> = []
 
 const allMarkers: LeafletMarker[] = []
 const decorateRetries = new WeakMap<LeafletMarker, number>()
@@ -110,9 +158,14 @@ function injectStyle(): void {
   style.id = STYLE_ID
   style.textContent = `
 .leaflet-marker-icon.event-marker.we-gold { z-index: 100000 !important; }
-/* Золотой заезд: значок перекрашивается из голубого в золотой (форма исходная). */
-.leaflet-marker-icon.event-marker.we-gold > span {
+/* Гоночные трассы: значок перекрашивается из голубого в золотой (форма исходная). */
+.leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span {
   filter: hue-rotate(-140deg) saturate(1.5) brightness(1.08);
+}
+/* Погони: золотой вариант (из красного). */
+.leaflet-marker-icon.event-marker.we-pursuit-gold > span {
+  filter: hue-rotate(48deg) saturate(1.6) brightness(1.12)
+    drop-shadow(0 0 6px rgba(255, 190, 0, .9));
 }
 /* Наведение на имя: значок плавно увеличивается и «дышит» размером. */
 .leaflet-marker-icon.event-marker.we-focus { z-index: 100002 !important; }
@@ -124,15 +177,28 @@ function injectStyle(): void {
   0%, 100% { transform: scale(1); }
   50%      { transform: scale(1.4); }
 }
-/* Открытые лобби — голубые с лёгким свечением. */
 .leaflet-marker-icon.event-marker.we-focus:not(.we-gold) > span {
   filter: drop-shadow(0 0 6px rgba(90, 200, 240, .95));
 }
-/* Золотой заезд — золотой со свечением. */
 .leaflet-marker-icon.event-marker.we-gold.we-focus > span {
   filter: hue-rotate(-140deg) saturate(1.5) brightness(1.16)
     drop-shadow(0 0 8px rgba(255, 190, 0, .95));
 }
+
+/* Подсказка погони */
+.we-pursuit-tip { background: transparent; border: 0; box-shadow: none; padding: 0; }
+.we-pursuit-tip::before { display: none; }
+.we-tip {
+  background: rgba(10, 14, 20, .94); color: #f9fafb;
+  border: 1px solid rgba(255, 213, 74, .45); border-radius: 10px;
+  padding: 8px 12px; min-width: 190px;
+  font-family: NFSWSubHeadline, Prototype, Arial, sans-serif;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .5);
+}
+.we-tip img { width: 20px; height: 20px; }
+.we-tip-h { display: flex; align-items: center; gap: 7px; font-size: 16px; text-transform: uppercase; letter-spacing: .03em; }
+.we-tip-r { display: flex; align-items: center; gap: 7px; color: #fca5a5; font-size: 12px; text-transform: uppercase; letter-spacing: .07em; margin-top: 2px; }
+.we-tip-l { color: #d1d5db; font-size: 12px; margin-top: 3px; }
 
 #we-panels {
   position: fixed; left: 14px; bottom: 14px; z-index: 2147483000;
@@ -213,13 +279,14 @@ function decorate(marker: LeafletMarker): void {
     } catch {
       /* ignore */
     }
-  } else if (el.classList.contains('we-gold')) {
+  } else if (el.classList.contains('we-gold') && !el.classList.contains('we-pursuit')) {
     el.classList.remove('we-gold')
   }
 }
 
 function decorateAll(): void {
   for (const marker of allMarkers) decorate(marker)
+  updatePursuitGold()
 }
 
 function clearHighlights(): void {
@@ -255,6 +322,97 @@ function setFocus(name: string | null): void {
   }
 }
 
+// ------------------------------------------------------------- значки погонь
+
+function tipHtml(p: Pursuit): string {
+  const cls = CLASS_ICONS[p.cls] ?? CLASS_ICONS.ALL ?? ''
+  return `<div class="we-tip">
+    <div class="we-tip-h"><img src="${cls}" alt=""><span>${p.name} (TE)</span></div>
+    <div class="we-tip-r"><img src="${PURSUIT_ICON}" alt=""><span>Погоня</span></div>
+    <div class="we-tip-l">${p.km.toFixed(1)} км · ${p.time}</div>
+  </div>`
+}
+
+function setupPursuits(): void {
+  const w = window as unknown as { L?: LeafletGlobal }
+  const L = w.L
+  if (!L || !L.divIcon || !L.layerGroup || !leafletMap || pursuitLayer) return
+
+  pursuitLayer = L.layerGroup()
+  for (const p of PURSUITS) {
+    const marker = L.marker([p.lat, p.lng], {
+      icon: L.divIcon({
+        className: 'leaflet-marker-icon event-marker we-pursuit',
+        html: `<span style="${PURSUIT_SPAN_STYLE}"></span>`,
+        iconSize: [45, 45],
+        iconAnchor: [22.5, 22.5],
+      }),
+      riseOnHover: true,
+    })
+    marker.bindTooltip?.(tipHtml(p), {
+      direction: 'top',
+      offset: [0, -16],
+      className: 'we-pursuit-tip',
+      opacity: 1,
+    })
+    pursuitMarkers.push({ p, marker })
+    pursuitLayer.addLayer(marker)
+  }
+  setPursuitLayerVisible(enabled && pursuitsShown)
+  updatePursuitGold()
+}
+
+function updatePursuitGold(): void {
+  for (const { p, marker } of pursuitMarkers) {
+    const el = marker._icon
+    if (!el) continue
+    if (goldenPursuit && matchesName(goldenPursuit.name, p.name)) el.classList.add('we-pursuit-gold')
+    else el.classList.remove('we-pursuit-gold')
+  }
+}
+
+function setPursuitLayerVisible(visible: boolean): void {
+  if (!pursuitLayer || !leafletMap) return
+  if (visible && !pursuitLayerOnMap) {
+    try {
+      leafletMap.addLayer(pursuitLayer)
+      pursuitLayerOnMap = true
+    } catch {
+      /* ignore */
+    }
+  } else if (!visible && pursuitLayerOnMap) {
+    try {
+      leafletMap.removeLayer(pursuitLayer)
+      pursuitLayerOnMap = false
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** Добавляем в панель настроек карты строку «ПОГОНИ» в том же стиле. */
+function ensurePursuitToggle(): void {
+  const container = document.querySelector('.map-ui__options_list_layer_toggle')
+  if (!container || container.querySelector('#toggle-pursuits')) return
+
+  const input = document.createElement('input')
+  input.className = 'map-control toggle'
+  input.id = 'toggle-pursuits'
+  input.type = 'checkbox'
+  input.checked = pursuitsShown
+
+  const label = document.createElement('label')
+  label.htmlFor = 'toggle-pursuits'
+  label.textContent = 'ПОГОНИ'
+
+  input.addEventListener('change', () => {
+    pursuitsShown = input.checked
+    setPursuitLayerVisible(enabled && pursuitsShown)
+  })
+
+  container.append(input, label)
+}
+
 /** Перехватываем L.marker, как только Leaflet станет доступен на странице. */
 function hookLeaflet(): void {
   const w = window as unknown as { L?: LeafletGlobal }
@@ -268,7 +426,12 @@ function hookLeaflet(): void {
     L.marker = ((...args: unknown[]) => {
       const marker = original(...args)
       allMarkers.push(marker)
-      queueMicrotask(() => decorate(marker))
+      queueMicrotask(() => {
+        if (!leafletMap && marker._map) leafletMap = marker._map
+        decorate(marker)
+        ensurePursuitToggle()
+        setupPursuits()
+      })
       return marker
     }) as LeafletGlobal['marker']
 
@@ -357,20 +520,33 @@ async function fetchEvents(): Promise<WeEvent[]> {
   return list
 }
 
-/** Пересчитываем состояние золотого заезда из имени и уже загруженных событий карты. */
+/** Пересчитываем состояние золотого заезда из имени и загруженных событий карты. */
 function resolveGolden(): void {
   if (!goldenName) {
     targets = []
     notFound = false
     goldenClass = null
     goldenMode = null
+    goldenPursuit = null
     return
   }
+
   const matched = lastEvents.filter((e) => matchesName(e.EventName, goldenName as string))
   targets = matched.map((e) => ({ lat: e.PosY, lng: e.PosX }))
   notFound = matched.length === 0
   goldenClass = matched.length ? matched[0].CarClass ?? null : null
   goldenMode = matched.length ? matched[0].EventMode ?? null : null
+
+  // Если это не гоночная трасса карты — возможно, это погоня (Team Escape).
+  goldenPursuit = null
+  if (notFound) {
+    const pursuit = PURSUITS.find((p) => matchesName(p.name, goldenName as string)) ?? null
+    if (pursuit) {
+      goldenPursuit = pursuit
+      goldenClass = pursuit.cls
+      goldenMode = 'TE'
+    }
+  }
 }
 
 async function updateEvents(): Promise<void> {
@@ -432,7 +608,6 @@ function ensurePanels(): HTMLElement | null {
   const container = document.createElement('div')
   container.id = PANEL_ID
 
-  // --- плашка золотого заезда ---
   const golden = document.createElement('div')
   golden.id = 'we-golden-badge'
   golden.className = 'we-panel'
@@ -454,7 +629,6 @@ function ensurePanels(): HTMLElement | null {
   gName.append(gClass, gMode, gText)
   golden.append(gTitle, gName)
 
-  // --- список открытых лобби ---
   const lobby = document.createElement('div')
   lobby.id = 'we-lobby'
   lobby.className = 'we-panel'
@@ -485,8 +659,8 @@ function renderGolden(): void {
   const text = el.querySelector('#we-golden-name')
   if (text) {
     if (!goldenName) text.textContent = '—'
-    // Трассы командной погони (Team Escape) отсутствуют на карте — помечаем их «(TE)».
-    else text.textContent = notFound ? `${goldenName} (TE)` : goldenName
+    else if (notFound) text.textContent = `${goldenName} (TE)`
+    else text.textContent = goldenName
   }
 
   const icons = el.querySelectorAll<HTMLImageElement>('#we-golden-badge .we-ico')
@@ -542,6 +716,7 @@ function setEnabled(value: boolean): void {
   } else {
     clearHighlights()
   }
+  setPursuitLayerVisible(enabled && pursuitsShown)
   applyPanelState()
 }
 
@@ -551,7 +726,6 @@ function listenForState(): void {
     if (!data || data.source !== MSG_SOURCE) return
     if (data.type === 'state') setEnabled(data.enabled !== false)
   })
-  // Спрашиваем текущее состояние у изолированного скрипта-моста.
   window.postMessage({ source: MSG_SOURCE, type: 'request' }, '*')
 }
 
@@ -562,6 +736,7 @@ function init(): void {
   listenForState()
   hookLeaflet()
   ensurePanels()
+  ensurePursuitToggle()
   applyPanelState()
 
   void (async () => {
@@ -570,6 +745,11 @@ function init(): void {
   })()
   window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
   window.setInterval(() => void updateGoldenAndLobbies(), REFRESH_LOBBY_MS)
+  // Панель настроек карты и карта могут появиться позже — добиваем настройку.
+  window.setInterval(() => {
+    ensurePursuitToggle()
+    setupPursuits()
+  }, 1000)
 }
 
 init()
