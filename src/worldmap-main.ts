@@ -61,21 +61,21 @@ interface Pursuit {
   lng: number
 }
 
-// Трассы погонь (Team Escape) — координаты сняты с карты мира.
+// Трассы погонь (Team Escape) — координаты откалиброваны вручную на карте.
 const PURSUITS: Pursuit[] = [
-  { name: 'COMPROMISED', km: 19.09, time: '7:30', cls: 'B', lat: 879.1, lng: 1852.0 },
-  { name: 'HIGH STAKES', km: 7.35, time: '3:30', cls: 'ALL', lat: 620.6, lng: 2569.2 },
-  { name: 'HOTEL HEIST', km: 18.0, time: '7:30', cls: 'ALL', lat: -547.4, lng: 3820.9 },
-  { name: 'TRIP AROUND', km: 26.32, time: '10:30', cls: 'C', lat: -1186.0, lng: 3368.9 },
-  { name: 'OUTLAWS', km: 13.57, time: '6:00', cls: 'D', lat: 148.9, lng: 4205.5 },
-  { name: 'MONTEZUMAS CHECK-IN', km: 11.9, time: '4:40', cls: 'ALL', lat: 1860.4, lng: 3098.7 },
-  { name: 'OVERHEAT', km: 31.7, time: '9:30', cls: 'X', lat: 1332.1, lng: 3144.4 },
-  { name: 'ALL IN', km: 11.38, time: '4:45', cls: 'E', lat: 1444.1, lng: 3964.0 },
-  { name: 'LATE DEPARTURE', km: 16.49, time: '6:30', cls: 'A', lat: -712.5, lng: 5199.3 },
-  { name: 'UNDERGROUND', km: 8.16, time: '4:00', cls: 'ALL', lat: 29.6, lng: 5695.3 },
-  { name: 'HOME RUN', km: 15.65, time: '6:30', cls: 'C', lat: 2214.5, lng: 6732.6 },
-  { name: 'CAMPING GONE WRONG', km: 14.76, time: '6:10', cls: 'ALL', lat: 1700.3, lng: 6944.7 },
-  { name: 'MOST WANTED', km: 17.08, time: '6:45', cls: 'S', lat: 1090.6, lng: 7565.2 },
+  { name: 'COMPROMISED', km: 19.09, time: '7:30', cls: 'B', lat: 1046.5, lng: 1002.3 },
+  { name: 'HIGH STAKES', km: 7.35, time: '3:30', cls: 'ALL', lat: 684.8, lng: 1850.0 },
+  { name: 'HOTEL HEIST', km: 18.0, time: '7:30', cls: 'ALL', lat: -746.8, lng: 3444.8 },
+  { name: 'TRIP AROUND', km: 26.32, time: '10:30', cls: 'C', lat: -1526.0, lng: 3265.0 },
+  { name: 'OUTLAWS', km: 13.57, time: '6:00', cls: 'D', lat: 259.5, lng: 4420.5 },
+  { name: 'MONTEZUMAS CHECK-IN', km: 11.9, time: '4:40', cls: 'ALL', lat: 2680.3, lng: 2911.3 },
+  { name: 'OVERHEAT', km: 31.7, time: '9:30', cls: 'X', lat: 2761.6, lng: 3778.1 },
+  { name: 'ALL IN', km: 11.38, time: '4:45', cls: 'E', lat: 2488.5, lng: 4632.5 },
+  { name: 'LATE DEPARTURE', km: 16.49, time: '6:30', cls: 'A', lat: -948.5, lng: 5852.5 },
+  { name: 'UNDERGROUND', km: 8.16, time: '4:00', cls: 'ALL', lat: 125.5, lng: 6557.3 },
+  { name: 'HOME RUN', km: 15.65, time: '6:30', cls: 'C', lat: 3080.9, lng: 7842.5 },
+  { name: 'CAMPING GONE WRONG', km: 14.76, time: '6:10', cls: 'ALL', lat: 2772.6, lng: 8958.3 },
+  { name: 'MOST WANTED', km: 17.08, time: '6:45', cls: 'S', lat: 1965.5, lng: 10172.5 },
 ]
 
 const PURSUIT_SPAN_STYLE = `width:45px;height:45px;border-radius:50%;display:block;position:relative;background-image:url(${PURSUIT_ICON});background-repeat:no-repeat;background-size:contain;`
@@ -152,6 +152,8 @@ let notFound = false
 
 let lastEvents: WeEvent[] = []
 let lobbies: LobbyRow[] = []
+// Координаты значков сайта, которые нужно скрыть (дубли погонь, показанные как гонки).
+let hiddenCoords: LatLng[] = []
 
 let leafletMap: LeafletMapLike | null = null
 let pursuitLayer: LeafletLayerGroup | null = null
@@ -327,7 +329,24 @@ function decorate(marker: LeafletMarker): void {
 
 function decorateAll(): void {
   for (const marker of allMarkers) decorate(marker)
+  applyHidden()
   updatePursuitGold()
+}
+
+/** Скрываем значки сайта там, где мы показываем свою погоню (совпало имя). */
+function applyHidden(): void {
+  for (const marker of allMarkers) {
+    const el = marker._icon
+    if (!el || el.classList.contains('we-pursuit')) continue
+    let ll: LatLng
+    try {
+      ll = marker.getLatLng()
+    } catch {
+      continue
+    }
+    const hide = enabled && hiddenCoords.some((h) => sameCoords(h, ll))
+    el.style.display = hide ? 'none' : ''
+  }
 }
 
 function clearHighlights(): void {
@@ -597,9 +616,20 @@ function resolveGolden(): void {
   }
 }
 
+/** Ищем на карте события, которые на самом деле погони (совпали имена) — их значки сайта скрываем. */
+function computeHidden(): void {
+  hiddenCoords = []
+  for (const e of lastEvents) {
+    if (PURSUITS.some((p) => matchesName(p.name, e.EventName))) {
+      hiddenCoords.push({ lat: e.PosY, lng: e.PosX })
+    }
+  }
+}
+
 async function updateEvents(): Promise<void> {
   try {
     lastEvents = await fetchEvents()
+    computeHidden()
     resolveGolden()
     decorateAll()
   } catch (error) {
@@ -865,6 +895,7 @@ function setEnabled(value: boolean): void {
     clearHighlights()
   }
   setPursuitLayerVisible(enabled && pursuitsShown)
+  applyHidden()
   applyPanelState()
 }
 
