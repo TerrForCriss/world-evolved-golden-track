@@ -12,6 +12,8 @@
  * Состояние включено/выключено приходит из расширения (фон + мост) через window.postMessage.
  */
 
+import { PURSUIT_ICON } from './pursuit-icon'
+
 const MATCHMAKING_FRAGMENT = 'https://world-evolved.ru/stats/matchmaking/?raw=y'
 const WORLDMAP_API = 'https://core.world-evolved.ru:9000/WorldMap'
 const REFRESH_EVENTS_MS = 5 * 60 * 1000
@@ -35,7 +37,6 @@ const CLASS_ICONS: Record<string, string> = {
 
 // Значки со страницы «Поиск гонок».
 const MM_IMG = 'https://world-evolved.ru/templates/statistics/images/'
-const PURSUIT_ICON = `${MM_IMG}gamemode/PURSUIT_MP.png`
 const GAMEMODE_ICONS: Record<string, string> = {
   SPRINT: `${MM_IMG}gamemode/SPRINT.png`,
   CIRCUIT: `${MM_IMG}gamemode/CIRCUIT.png`,
@@ -193,28 +194,31 @@ function injectStyle(): void {
   0%, 100% { transform: scale(1); }
   50%      { transform: scale(1.4); }
 }
-.leaflet-marker-icon.event-marker.we-focus:not(.we-gold) > span {
+.leaflet-marker-icon.event-marker.we-focus:not(.we-gold):not(.we-pursuit) > span {
   filter: drop-shadow(0 0 6px rgba(90, 200, 240, .95));
+}
+.leaflet-marker-icon.event-marker.we-pursuit.we-focus > span {
+  filter: drop-shadow(0 0 6px rgba(255, 90, 90, .95));
 }
 .leaflet-marker-icon.event-marker.we-gold.we-focus > span {
   filter: hue-rotate(-140deg) saturate(1.5) brightness(1.16)
     drop-shadow(0 0 8px rgba(255, 190, 0, .95));
 }
 
-/* Подсказка погони */
+/* Подсказка погони — в стиле поп-апа трассы на сайте. */
 .we-pursuit-tip { background: transparent; border: 0; box-shadow: none; padding: 0; }
 .we-pursuit-tip::before { display: none; }
 .we-tip {
-  background: rgba(10, 14, 20, .94); color: #f9fafb;
-  border: 1px solid rgba(255, 213, 74, .45); border-radius: 10px;
-  padding: 8px 12px; min-width: 190px;
-  font-family: NFSWSubHeadline, Prototype, Arial, sans-serif;
-  box-shadow: 0 6px 22px rgba(0, 0, 0, .5);
+  background: rgba(0, 0, 0, .8); color: rgb(221, 221, 221);
+  border: 1px solid rgb(38, 206, 213);
+  box-shadow: rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0;
+  padding: 10px; width: 190px;
+  font-family: NFSWSubHeadline, Prototype, Arial;
 }
-.we-tip img { width: 20px; height: 20px; }
-.we-tip-h { display: flex; align-items: center; gap: 7px; font-size: 16px; text-transform: uppercase; letter-spacing: .03em; }
-.we-tip-r { display: flex; align-items: center; gap: 7px; color: #fca5a5; font-size: 12px; text-transform: uppercase; letter-spacing: .07em; margin-top: 2px; }
-.we-tip-l { color: #d1d5db; font-size: 12px; margin-top: 3px; }
+.we-tip img { width: 22px; height: 22px; }
+.we-tip-h { display: flex; align-items: center; gap: 6px; font-size: 16px; letter-spacing: .5px; text-transform: uppercase; color: rgb(221, 221, 221); }
+.we-tip-r { display: flex; align-items: center; gap: 6px; color: #ff8a8a; font-size: 12.8px; letter-spacing: .5px; text-transform: uppercase; margin-top: 4px; }
+.we-tip-l { color: rgb(221, 221, 221); font-size: 12.8px; letter-spacing: .5px; margin-top: 4px; }
 
 #we-panels {
   position: fixed; left: 14px; bottom: 14px; z-index: 2147483000;
@@ -222,9 +226,26 @@ function injectStyle(): void {
   font-family: NFSWSubHeadline, Prototype, Arial, sans-serif;
 }
 .we-panel {
-  background: rgba(10, 14, 20, .88); color: #f9fafb;
-  border: 1px solid rgba(255, 213, 74, .45); border-radius: 10px;
-  padding: 8px 12px; box-shadow: 0 6px 22px rgba(0, 0, 0, .5);
+  position: relative;
+  background: rgba(0, 0, 0, .8); color: #f9fafb;
+  border: 1px solid rgba(38, 206, 213, .85);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .5);
+  padding: 8px 13px;
+}
+/* «Дышащие» углы панелей */
+.we-corners { position: absolute; inset: 0; pointer-events: none; }
+.we-corner {
+  position: absolute; width: 9px; height: 9px;
+  border: 0 solid rgba(38, 206, 213, 1);
+  animation: we-corner-breathe 2.2s ease-in-out infinite;
+}
+.we-corner-0 { top: -2px; left: -2px; border-top-width: 2px; border-left-width: 2px; }
+.we-corner-1 { top: -2px; right: -2px; border-top-width: 2px; border-right-width: 2px; }
+.we-corner-2 { bottom: -2px; left: -2px; border-bottom-width: 2px; border-left-width: 2px; }
+.we-corner-3 { bottom: -2px; right: -2px; border-bottom-width: 2px; border-right-width: 2px; }
+@keyframes we-corner-breathe {
+  0%, 100% { opacity: .45; box-shadow: 0 0 2px rgba(38, 206, 213, .4); }
+  50%      { opacity: 1;   box-shadow: 0 0 7px rgba(38, 206, 213, .95); }
 }
 #we-golden-badge { display: flex; flex-direction: column; gap: 3px; }
 #we-golden-badge .we-title {
@@ -356,24 +377,30 @@ function clearHighlights(): void {
   }
 }
 
-/** Подсвечиваем значок трассы на карте (при наведении на имя в плашке). */
+/** Подсвечиваем значок трассы/погони на карте (при наведении на имя). */
 function setFocus(name: string | null): void {
   for (const marker of allMarkers) marker._icon?.classList.remove('we-focus')
   if (!name) return
 
   const clean = name.replace(/\s*\(TR\)\s*$/i, '').trim()
-  const event = lastEvents.find((e) => matchesName(e.EventName, clean))
-  if (!event) return
-  const ll = { lat: event.PosY, lng: event.PosX }
 
-  const marker = allMarkers.find((m) => {
-    try {
-      return !!m._icon && sameCoords(m.getLatLng(), ll)
-    } catch {
-      return false
-    }
-  })
+  // Гоночная трасса карты?
+  const event = lastEvents.find((e) => matchesName(e.EventName, clean))
+  let marker: LeafletMarker | undefined
+  if (event) {
+    const ll = { lat: event.PosY, lng: event.PosX }
+    marker = allMarkers.find((m) => {
+      try {
+        return !!m._icon && sameCoords(m.getLatLng(), ll)
+      } catch {
+        return false
+      }
+    })
+  }
+  // Или погоня?
+  if (!marker) marker = pursuitMarkers.find((x) => matchesName(x.p.name, clean))?.marker
   if (!marker || !marker._icon) return
+
   marker._icon.classList.add('we-focus')
   try {
     marker.setZIndexOffset(20000)
@@ -411,8 +438,8 @@ function setupPursuits(): void {
       riseOnHover: true,
     })
     marker.bindTooltip?.(tipHtml(p), {
-      direction: 'top',
-      offset: [0, -16],
+      direction: 'right',
+      offset: [24, -18],
       className: 'we-pursuit-tip',
       opacity: 1,
     })
@@ -668,6 +695,17 @@ function makeIcon(): HTMLImageElement {
   return img
 }
 
+function addCorners(panel: HTMLElement): void {
+  const wrap = document.createElement('span')
+  wrap.className = 'we-corners'
+  for (let i = 0; i < 4; i++) {
+    const c = document.createElement('span')
+    c.className = `we-corner we-corner-${i}`
+    wrap.appendChild(c)
+  }
+  panel.appendChild(wrap)
+}
+
 function setIcon(img: HTMLImageElement | null, url: string | null): void {
   if (!img) return
   if (url) {
@@ -706,6 +744,7 @@ function ensurePanels(): HTMLElement | null {
   gText.addEventListener('mouseleave', () => setFocus(null))
   gName.append(gClass, gMode, gText)
   golden.append(gTitle, gName)
+  addCorners(golden)
 
   const lobby = document.createElement('div')
   lobby.id = 'we-lobby'
@@ -717,6 +756,7 @@ function ensurePanels(): HTMLElement | null {
   lList.className = 'we-lobby-list'
   lList.id = 'we-lobby-list'
   lobby.append(lTitle, lList)
+  addCorners(lobby)
 
   container.append(golden, lobby)
   document.documentElement.appendChild(container)
