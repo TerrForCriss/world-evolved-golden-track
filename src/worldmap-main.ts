@@ -415,7 +415,7 @@ function popupHtml(p: Pursuit): string {
   const cls = CLASS_ICONS[p.cls] ?? CLASS_ICONS.ALL ?? ''
   return `<div class="map-ui__popup-event__header">
       <img class="map-ui__popup-event__header-car-class-icon" src="${cls}" width="24px" alt="">
-      <div class="map-ui__popup-event__header_marque"><span class="map-ui__popup-event__header_marque-name">${p.name} (TE)</span></div>
+      <div class="map-ui__popup-event__header_marque"><span class="map-ui__popup-event__header_marque-name">${p.name}</span></div>
     </div>
     <div class="map-ui__popup-event__info" style="margin-bottom:0">
       <div class="map-ui__popup-event__info_text" style="margin-left:auto">
