@@ -150,7 +150,6 @@ let goldenClass: string | null = null
 let goldenMode: string | null = null
 let goldenPursuit: Pursuit | null = null
 let targets: LatLng[] = []
-let notFound = false
 
 let lastEvents: WeEvent[] = []
 let lobbies: LobbyRow[] = []
@@ -158,6 +157,7 @@ let lobbies: LobbyRow[] = []
 let hiddenCoords: LatLng[] = []
 
 let leafletMap: LeafletMapLike | null = null
+let focusedMarker: LeafletMarker | null = null
 let pursuitLayer: LeafletLayerGroup | null = null
 let pursuitLayerOnMap = false
 let pursuitsShown = true
@@ -324,6 +324,11 @@ function decorate(marker: LeafletMarker): void {
     }
   } else if (el.classList.contains('we-gold') && !el.classList.contains('we-pursuit')) {
     el.classList.remove('we-gold')
+    try {
+      marker.setZIndexOffset(0)
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -353,34 +358,57 @@ function clearHighlights(): void {
   for (const marker of allMarkers) {
     marker._icon?.classList.remove('we-gold')
     marker._icon?.classList.remove('we-focus')
+    try {
+      marker.setZIndexOffset(0)
+    } catch {
+      /* ignore */
+    }
+  }
+  if (focusedMarker) {
+    try {
+      focusedMarker.setZIndexOffset(0)
+    } catch {
+      /* ignore */
+    }
+    focusedMarker = null
   }
 }
 
 /** Подсвечиваем значок трассы/погони на карте (при наведении на имя). */
 function setFocus(name: string | null): void {
   for (const marker of allMarkers) marker._icon?.classList.remove('we-focus')
+  if (focusedMarker) {
+    try {
+      focusedMarker.setZIndexOffset(0)
+    } catch {
+      /* ignore */
+    }
+    focusedMarker = null
+  }
   if (!name) return
 
   const clean = name.replace(/\s*\(TR\)\s*$/i, '').trim()
 
-  // Гоночная трасса карты?
-  const event = lastEvents.find((e) => matchesName(e.EventName, clean))
-  let marker: LeafletMarker | undefined
-  if (event) {
-    const ll = { lat: event.PosY, lng: event.PosX }
-    marker = allMarkers.find((m) => {
-      try {
-        return !!m._icon && sameCoords(m.getLatLng(), ll)
-      } catch {
-        return false
-      }
-    })
-  }
-  // Или погоня?
-  if (!marker) marker = pursuitMarkers.find((x) => matchesName(x.p.name, clean))?.marker
-  if (!marker || !marker._icon) return
+  // Сначала погоня (её имя приоритетнее дубликата-гонки в API).
+  let marker: LeafletMarker | undefined = pursuitMarkers.find((x) => matchesName(x.p.name, clean))?.marker
 
+  if (!marker) {
+    const event = lastEvents.find((e) => matchesName(e.EventName, clean))
+    if (event) {
+      const ll = { lat: event.PosY, lng: event.PosX }
+      marker = allMarkers.find((m) => {
+        try {
+          return !!m._icon && m._icon.style.display !== 'none' && sameCoords(m.getLatLng(), ll)
+        } catch {
+          return false
+        }
+      })
+    }
+  }
+
+  if (!marker || !marker._icon) return
   marker._icon.classList.add('we-focus')
+  focusedMarker = marker
   try {
     marker.setZIndexOffset(20000)
   } catch {
@@ -557,8 +585,11 @@ function hookLeaflet(): void {
       queueMicrotask(() => {
         if (!leafletMap && marker._map) leafletMap = marker._map
         decorate(marker)
-        ensurePursuitToggle()
-        setupPursuits()
+        applyHidden()
+        if (enabled) {
+          ensurePursuitToggle()
+          setupPursuits()
+        }
       })
       return marker
     }) as LeafletGlobal['marker']
@@ -593,10 +624,12 @@ function normalize(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-function matchesName(a: string, b: string): boolean {
-  if (a === b) return true
-  if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true
-  return normalize(a) === normalize(b)
+function matchesName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = (a ?? '').trim().toLowerCase()
+  const y = (b ?? '').trim().toLowerCase()
+  if (!x || !y) return false
+  if (x === y) return true
+  return normalize(x) === normalize(y)
 }
 
 function mmClassIcon(className: string | undefined): string | null {
@@ -652,29 +685,28 @@ async function fetchEvents(): Promise<WeEvent[]> {
 function resolveGolden(): void {
   if (!goldenName) {
     targets = []
-    notFound = false
     goldenClass = null
     goldenMode = null
     goldenPursuit = null
     return
   }
 
-  const matched = lastEvents.filter((e) => matchesName(e.EventName, goldenName as string))
+  // Сначала проверяем, погоня ли это (по нашему списку TE) — это важнее дубликата в API,
+  // потому что сайт иногда показывает погоню как обычную гонку (например, Montezumas Check-In).
+  const pursuit = PURSUITS.find((p) => matchesName(p.name, goldenName)) ?? null
+  if (pursuit) {
+    goldenPursuit = pursuit
+    targets = []
+    goldenClass = pursuit.cls
+    goldenMode = 'TE'
+    return
+  }
+
+  goldenPursuit = null
+  const matched = lastEvents.filter((e) => matchesName(e.EventName, goldenName))
   targets = matched.map((e) => ({ lat: e.PosY, lng: e.PosX }))
-  notFound = matched.length === 0
   goldenClass = matched.length ? matched[0].CarClass ?? null : null
   goldenMode = matched.length ? matched[0].EventMode ?? null : null
-
-  // Если это не гоночная трасса карты — возможно, это погоня (Team Escape).
-  goldenPursuit = null
-  if (notFound) {
-    const pursuit = PURSUITS.find((p) => matchesName(p.name, goldenName as string)) ?? null
-    if (pursuit) {
-      goldenPursuit = pursuit
-      goldenClass = pursuit.cls
-      goldenMode = 'TE'
-    }
-  }
 }
 
 /** Ищем на карте события, которые на самом деле погони (совпали имена) — их значки сайта скрываем. */
@@ -798,13 +830,13 @@ function renderGolden(): void {
   const text = el.querySelector('#we-golden-name')
   if (text) {
     if (!goldenName) text.textContent = '—'
-    else if (notFound) text.textContent = `${goldenName} (TE)`
+    else if (goldenPursuit) text.textContent = `${goldenName} (TE)`
     else text.textContent = goldenName
   }
 
   const icons = el.querySelectorAll<HTMLImageElement>('#we-golden-badge .we-ico')
   setIcon(icons[0] ?? null, goldenClass ? CLASS_ICONS[goldenClass] ?? null : null)
-  const modeUrl = notFound ? GAMEMODE_ICONS.TE : goldenMode ? GAMEMODE_ICONS[goldenMode] ?? null : null
+  const modeUrl = goldenPursuit ? GAMEMODE_ICONS.TE : goldenMode ? GAMEMODE_ICONS[goldenMode] ?? null : null
   setIcon(icons[1] ?? null, modeUrl)
 
   applyPanelState()
@@ -886,10 +918,16 @@ function ensureEditPanel(): HTMLElement | null {
   const copyBtn = document.createElement('button')
   copyBtn.textContent = 'Скопировать'
   copyBtn.addEventListener('click', () => {
-    void navigator.clipboard?.writeText(exportJson()).then(() => {
-      copyBtn.textContent = 'Скопировано ✓'
-      window.setTimeout(() => (copyBtn.textContent = 'Скопировать'), 1500)
-    })
+    void navigator.clipboard
+      ?.writeText(exportJson())
+      .then(() => {
+        copyBtn.textContent = 'Скопировано ✓'
+        window.setTimeout(() => (copyBtn.textContent = 'Скопировать'), 1500)
+      })
+      .catch(() => {
+        copyBtn.textContent = 'Ошибка'
+        window.setTimeout(() => (copyBtn.textContent = 'Скопировать'), 1500)
+      })
   })
 
   const dlBtn = document.createElement('button')
@@ -961,13 +999,28 @@ function setEnabled(value: boolean): void {
   applyPanelState()
 }
 
+let stateReceived = false
+
 function listenForState(): void {
   window.addEventListener('message', (event) => {
     const data = event.data as { source?: string; type?: string; enabled?: boolean } | null
     if (!data || data.source !== MSG_SOURCE) return
-    if (data.type === 'state') setEnabled(data.enabled !== false)
+    if (data.type === 'state') {
+      stateReceived = true
+      setEnabled(data.enabled !== false)
+    }
   })
-  window.postMessage({ source: MSG_SOURCE, type: 'request' }, '*')
+  // Спрашиваем состояние, пока мост не ответит (он мог ещё не встать на document_start).
+  const request = (): void => window.postMessage({ source: MSG_SOURCE, type: 'request' }, '*')
+  request()
+  const timer = window.setInterval(() => {
+    if (stateReceived) {
+      window.clearInterval(timer)
+      return
+    }
+    request()
+  }, 500)
+  window.setTimeout(() => window.clearInterval(timer), 15000)
 }
 
 // -------------------------------------------------------------------- запуск
@@ -991,8 +1044,7 @@ function init(): void {
   applyPanelState()
 
   void (async () => {
-    await updateEvents()
-    await updateGoldenAndLobbies()
+    await Promise.all([updateEvents(), updateGoldenAndLobbies()])
   })()
   window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
   window.setInterval(() => void updateGoldenAndLobbies(), REFRESH_LOBBY_MS)
