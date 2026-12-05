@@ -238,8 +238,18 @@ function injectStyle(): void {
   font-family: NFSWSubHeadline, Prototype, Arial, sans-serif;
   font-size: 12.8px;
   white-space: nowrap;
+  box-sizing: border-box;
+  width: 300px;
 }
 .leaflet-tooltip.we-pursuit-tip::before { display: none !important; }
+/* Имя трассы: если не помещается — плавно «едет» влево (бегущая строка). */
+.leaflet-tooltip.we-pursuit-tip .we-marquee-content { display: inline-block; white-space: nowrap; will-change: transform; }
+.leaflet-tooltip.we-pursuit-tip .we-marquee-content.is-scrolling { animation: we-pursuit-marquee 8s linear infinite; }
+.leaflet-tooltip.we-pursuit-tip .we-marquee-item { display: inline-block; white-space: nowrap; padding-right: 44px; }
+@keyframes we-pursuit-marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
 
 #we-panels {
   position: fixed; left: 14px; bottom: 14px; z-index: 2147483000;
@@ -426,6 +436,40 @@ function popupHtml(p: Pursuit): string {
     </div>`
 }
 
+/** Если имя не помещается в окне — превращаем его в бегущую строку (плавно влево). */
+function setupMarquee(tip: HTMLElement): void {
+  const name = tip.querySelector<HTMLElement>('.map-ui__popup-event__header_marque-name')
+  const marque = tip.querySelector<HTMLElement>('.map-ui__popup-event__header_marque')
+  if (!name || !marque) return
+
+  const text = name.dataset.text ?? name.textContent ?? ''
+  name.dataset.text = text
+  // Сброс к обычному тексту (на случай повторного открытия).
+  if (name.querySelector('.we-marquee-content')) {
+    name.textContent = text
+    name.classList.remove('we-marquee')
+  }
+
+  // Помещается — ничего не делаем.
+  if (name.scrollWidth <= marque.clientWidth + 1) return
+
+  // Не помещается — две копии подряд для бесшовного цикла.
+  name.classList.add('we-marquee')
+  name.textContent = ''
+  const content = document.createElement('span')
+  content.className = 'we-marquee-content is-scrolling'
+  for (let i = 0; i < 2; i++) {
+    const item = document.createElement('span')
+    item.className = 'we-marquee-item'
+    item.textContent = text
+    content.appendChild(item)
+  }
+  name.appendChild(content)
+  const item = content.firstElementChild
+  const itemW = item instanceof HTMLElement ? item.scrollWidth : name.scrollWidth
+  content.style.animationDuration = `${Math.max(4, itemW / 45)}s`
+}
+
 function setupPursuits(): void {
   const w = window as unknown as { L?: LeafletGlobal }
   const L = w.L
@@ -453,6 +497,11 @@ function setupPursuits(): void {
     })
     marker.on?.('mouseover', () => marker._icon?.classList.add('event-marker-active'))
     marker.on?.('mouseout', () => marker._icon?.classList.remove('event-marker-active'))
+    // Длинное имя не помещается — включаем бегущую строку.
+    marker.on?.('tooltipopen', (e: unknown) => {
+      const tip = (e as { tooltip?: { getElement?: () => HTMLElement | undefined } }).tooltip?.getElement?.()
+      if (tip) window.requestAnimationFrame(() => setupMarquee(tip))
+    })
     marker.on?.('dragend', () => {
       const ll = marker.getLatLng()
       p.lat = ll.lat
