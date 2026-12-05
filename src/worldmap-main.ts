@@ -238,13 +238,11 @@ function injectStyle(): void {
   font-family: NFSWSubHeadline, Prototype, Arial, sans-serif;
   font-size: 12.8px;
   white-space: nowrap;
-  box-sizing: border-box;
-  width: 300px;
 }
 .leaflet-tooltip.we-pursuit-tip::before { display: none !important; }
-/* Имя трассы: если не помещается — плавно «едет» влево (бегущая строка). */
+/* Имя трассы: если не помещается — плавно «едет» влево (бегущая строка) с задержкой старта 1 с. */
 .leaflet-tooltip.we-pursuit-tip .we-marquee-content { display: inline-block; white-space: nowrap; will-change: transform; }
-.leaflet-tooltip.we-pursuit-tip .we-marquee-content.is-scrolling { animation: we-pursuit-marquee 8s linear infinite; }
+.leaflet-tooltip.we-pursuit-tip .we-marquee-content.is-scrolling { animation: we-pursuit-marquee 8s linear 1s infinite; }
 .leaflet-tooltip.we-pursuit-tip .we-marquee-item { display: inline-block; white-space: nowrap; padding-right: 44px; }
 @keyframes we-pursuit-marquee {
   from { transform: translateX(0); }
@@ -425,7 +423,7 @@ function popupHtml(p: Pursuit): string {
   const cls = CLASS_ICONS[p.cls] ?? CLASS_ICONS.ALL ?? ''
   return `<div class="map-ui__popup-event__header">
       <img class="map-ui__popup-event__header-car-class-icon" src="${cls}" width="24px" alt="">
-      <div class="map-ui__popup-event__header_marque"><span class="map-ui__popup-event__header_marque-name">${p.name}</span></div>
+      <div class="map-ui__popup-event__header_marque"><span class="map-ui__popup-event__header_marque-name">${p.name} (TE)</span></div>
     </div>
     <div class="map-ui__popup-event__info" style="margin-bottom:0">
       <div class="map-ui__popup-event__info_text" style="margin-left:auto">
@@ -452,6 +450,12 @@ function setupMarquee(tip: HTMLElement): void {
 
   // Помещается — ничего не делаем.
   if (name.scrollWidth <= marque.clientWidth + 1) return
+
+  // Запоминаем «естественную» ширину окна (по одному имени): копии для бегущей строки
+  // не должны растягивать окно.
+  if (!tip.dataset.weWidth) tip.dataset.weWidth = String(Math.round(tip.getBoundingClientRect().width))
+  tip.style.boxSizing = 'border-box'
+  tip.style.width = `${Number(tip.dataset.weWidth)}px`
 
   // Не помещается — две копии подряд для бесшовного цикла.
   name.classList.add('we-marquee')
@@ -500,7 +504,11 @@ function setupPursuits(): void {
     // Длинное имя не помещается — включаем бегущую строку.
     marker.on?.('tooltipopen', (e: unknown) => {
       const tip = (e as { tooltip?: { getElement?: () => HTMLElement | undefined } }).tooltip?.getElement?.()
-      if (tip) window.requestAnimationFrame(() => setupMarquee(tip))
+      if (tip) {
+        window.requestAnimationFrame(() =>
+          window.requestAnimationFrame(() => setupMarquee(tip)),
+        )
+      }
     })
     marker.on?.('dragend', () => {
       const ll = marker.getLatLng()
