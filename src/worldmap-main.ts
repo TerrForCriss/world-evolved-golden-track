@@ -216,8 +216,8 @@ function injectStyle(): void {
 .we-panel {
   position: relative;
   background: rgba(0, 0, 0, .8); color: #f9fafb;
-  border: 1px solid rgba(38, 206, 213, .85);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, .5);
+  border: 1px solid rgb(38, 206, 213);
+  box-shadow: rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0;
   padding: 8px 13px;
 }
 /* «Дышащие» углы панелей — тонкая линия по рамке, без квадратов. */
