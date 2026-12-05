@@ -80,6 +80,18 @@ const PURSUITS: Pursuit[] = [
 
 const PURSUIT_SPAN_STYLE = `width:45px;height:45px;border-radius:50%;display:block;position:relative;background-image:url(${PURSUIT_ICON});background-repeat:no-repeat;background-size:contain;`
 
+// Режим калибровки: ?we-edit=1 — значки погонь можно перетаскивать и править имена.
+function editModeFromUrl(): boolean {
+  try {
+    return new URLSearchParams(location.search).has('we-edit') || location.hash.includes('we-edit')
+  } catch {
+    return false
+  }
+}
+let editMode = editModeFromUrl()
+// Рабочая копия для калибровки (её экспортируем).
+const pursuitEdit: Pursuit[] = PURSUITS.map((p) => ({ ...p }))
+
 interface WeEvent {
   EventName: string
   Rotation: number
@@ -110,6 +122,8 @@ interface LeafletMarker {
   getLatLng(): LatLng
   setZIndexOffset(offset: number): void
   bindTooltip?(content: string, options?: unknown): LeafletMarker
+  setTooltipContent?(content: string): LeafletMarker
+  on?(event: string, handler: (e: unknown) => void): LeafletMarker
 }
 
 interface LeafletGlobal {
@@ -233,6 +247,33 @@ function injectStyle(): void {
 }
 .we-lobby-row .we-lobby-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .we-lobby-empty { font-size: 12px; color: #cbd5e1; }
+
+/* Режим калибровки */
+#we-edit {
+  position: fixed; right: 14px; top: 14px; z-index: 2147483001; width: 320px; max-height: 82vh; overflow: auto;
+  background: rgba(10, 14, 20, .95); color: #f9fafb;
+  border: 1px solid rgba(255, 213, 74, .45); border-radius: 10px; padding: 10px 12px;
+  font-family: NFSWSubHeadline, Prototype, Arial, sans-serif; font-size: 12px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .5);
+}
+#we-edit h3 { margin: 0 0 6px; font-size: 13px; color: #ffd54a; text-transform: uppercase; letter-spacing: .08em; }
+#we-edit .we-edit-hint { color: #94a3b8; font-size: 11px; margin-bottom: 6px; }
+#we-edit .we-edit-row { display: flex; gap: 6px; align-items: center; margin-bottom: 3px; }
+#we-edit .we-edit-row input {
+  flex: 1 1 auto; min-width: 0; background: #0b1020; color: #e5e7eb;
+  border: 1px solid #334155; border-radius: 4px; padding: 2px 4px; font: inherit;
+}
+#we-edit .we-edit-row code { color: #9fd8e0; font-size: 11px; white-space: nowrap; }
+#we-edit textarea {
+  width: 100%; height: 130px; background: #0b1020; color: #cbd5e1;
+  border: 1px solid #334155; border-radius: 4px; font: 11px monospace;
+}
+#we-edit .we-edit-btns { display: flex; gap: 6px; margin: 6px 0; }
+#we-edit button {
+  flex: 1; cursor: pointer; background: #1f2937; color: #fff;
+  border: 1px solid #475569; border-radius: 6px; padding: 5px; font: inherit;
+}
+#we-edit button:hover { background: #374151; }
 `
   ;(document.head || document.documentElement).appendChild(style)
 }
@@ -339,7 +380,7 @@ function setupPursuits(): void {
   if (!L || !L.divIcon || !L.layerGroup || !leafletMap || pursuitLayer) return
 
   pursuitLayer = L.layerGroup()
-  for (const p of PURSUITS) {
+  for (const p of pursuitEdit) {
     const marker = L.marker([p.lat, p.lng], {
       icon: L.divIcon({
         className: 'leaflet-marker-icon event-marker we-pursuit',
@@ -347,6 +388,7 @@ function setupPursuits(): void {
         iconSize: [45, 45],
         iconAnchor: [22.5, 22.5],
       }),
+      draggable: editMode,
       riseOnHover: true,
     })
     marker.bindTooltip?.(tipHtml(p), {
@@ -354,6 +396,12 @@ function setupPursuits(): void {
       offset: [0, -16],
       className: 'we-pursuit-tip',
       opacity: 1,
+    })
+    marker.on?.('dragend', () => {
+      const ll = marker.getLatLng()
+      p.lat = ll.lat
+      p.lng = ll.lng
+      renderEditPanel()
     })
     pursuitMarkers.push({ p, marker })
     pursuitLayer.addLayer(marker)
@@ -706,6 +754,106 @@ function renderLobbies(): void {
   }
 }
 
+// ------------------------------------------------------ режим калибровки
+
+function exportJson(): string {
+  return JSON.stringify(
+    pursuitEdit.map((p) => ({
+      name: p.name,
+      km: p.km,
+      time: p.time,
+      cls: p.cls,
+      lat: Number(p.lat.toFixed(1)),
+      lng: Number(p.lng.toFixed(1)),
+    })),
+    null,
+    2,
+  )
+}
+
+function ensureEditPanel(): HTMLElement | null {
+  const existing = document.getElementById('we-edit')
+  if (existing) return existing
+  if (!document.documentElement) return null
+
+  const el = document.createElement('div')
+  el.id = 'we-edit'
+
+  const title = document.createElement('h3')
+  title.textContent = 'Калибровка погонь'
+
+  const hint = document.createElement('div')
+  hint.className = 'we-edit-hint'
+  hint.textContent = 'Перетаскивай значки на карте; имена можно править. Затем «Скопировать» или «Скачать».'
+
+  const list = document.createElement('div')
+  list.id = 'we-edit-list'
+
+  const btnRow = document.createElement('div')
+  btnRow.className = 'we-edit-btns'
+
+  const copyBtn = document.createElement('button')
+  copyBtn.textContent = 'Скопировать'
+  copyBtn.addEventListener('click', () => {
+    void navigator.clipboard?.writeText(exportJson()).then(() => {
+      copyBtn.textContent = 'Скопировано ✓'
+      window.setTimeout(() => (copyBtn.textContent = 'Скопировать'), 1500)
+    })
+  })
+
+  const dlBtn = document.createElement('button')
+  dlBtn.textContent = 'Скачать'
+  dlBtn.addEventListener('click', () => {
+    const blob = new Blob([exportJson()], { type: 'application/json' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'pursuits.json'
+    a.click()
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+  })
+
+  btnRow.append(copyBtn, dlBtn)
+
+  const ta = document.createElement('textarea')
+  ta.id = 'we-edit-json'
+  ta.readOnly = true
+
+  el.append(title, hint, list, btnRow, ta)
+  document.documentElement.appendChild(el)
+  return el
+}
+
+function renderEditPanel(): void {
+  if (!editMode) return
+  const el = ensureEditPanel()
+  if (!el) return
+
+  const list = el.querySelector('#we-edit-list')
+  if (list) {
+    list.textContent = ''
+    pursuitEdit.forEach((p, idx) => {
+      const row = document.createElement('div')
+      row.className = 'we-edit-row'
+
+      const input = document.createElement('input')
+      input.value = p.name
+      input.addEventListener('input', () => {
+        p.name = input.value
+        pursuitMarkers[idx]?.marker.setTooltipContent?.(tipHtml(p))
+      })
+
+      const code = document.createElement('code')
+      code.textContent = `${p.lat.toFixed(1)}, ${p.lng.toFixed(1)}`
+
+      row.append(input, code)
+      list.appendChild(row)
+    })
+  }
+
+  const ta = el.querySelector<HTMLTextAreaElement>('#we-edit-json')
+  if (ta) ta.value = exportJson()
+}
+
 // ------------------------------------------------ включение/выключение
 
 function setEnabled(value: boolean): void {
@@ -732,11 +880,21 @@ function listenForState(): void {
 // -------------------------------------------------------------------- запуск
 
 function init(): void {
+  if (editMode) {
+    pursuitsShown = true
+    const w = window as unknown as {
+      __weGoldenPursuits?: () => string
+      __weGoldenMarkers?: () => unknown[]
+    }
+    w.__weGoldenPursuits = exportJson
+    w.__weGoldenMarkers = () => pursuitMarkers.map((x) => x.marker)
+  }
   injectStyle()
   listenForState()
   hookLeaflet()
   ensurePanels()
   ensurePursuitToggle()
+  if (editMode) renderEditPanel()
   applyPanelState()
 
   void (async () => {
