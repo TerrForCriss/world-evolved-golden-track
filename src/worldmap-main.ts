@@ -41,7 +41,8 @@ const GAMEMODE_ICONS: Record<string, string> = {
   SPRINT: `${MM_IMG}gamemode/SPRINT.png`,
   CIRCUIT: `${MM_IMG}gamemode/CIRCUIT.png`,
   DRAG: `${MM_IMG}gamemode/DRAG.png`,
-  TE: PURSUIT_ICON,
+  // Для списка лобби/плашки — исходный значок со страницы «Поиск гонок».
+  TE: `${MM_IMG}gamemode/PURSUIT_MP.png`,
 }
 const MM_MODE_ICONS: Record<string, string> = {
   'icon-gamemode-sprint': GAMEMODE_ICONS.SPRINT,
@@ -207,6 +208,8 @@ function injectStyle(): void {
 
 /* Окно погони использует классы сайта (.map-ui__popup-event) — задаём только позицию. */
 #we-pursuit-popup { position: fixed; z-index: 2147483002; }
+#we-pursuit-popup::before,
+#we-pursuit-popup::after { display: none !important; }
 
 #we-panels {
   position: fixed; left: 14px; bottom: 14px; z-index: 2147483000;
@@ -215,12 +218,11 @@ function injectStyle(): void {
 }
 .we-panel {
   position: relative;
-  background-color: rgba(0, 0, 0, .8);
-  background-image: radial-gradient(at 0% 0%, rgba(50, 100, 65, .2) 15%, rgba(10, 30, 15, .1), rgba(50, 100, 65, .2));
+  background-image: radial-gradient(at 100% 0%, rgba(48, 70, 82, .5), rgba(60, 100, 100, .7), rgba(48, 70, 82, .5));
   color: #f9fafb;
-  border: 1px solid rgb(38, 206, 213);
-  border-radius: 3px;
-  box-shadow: rgb(51, 51, 51) 0 0 2px 0;
+  border: 0;
+  border-radius: 5px;
+  box-shadow: rgb(68, 68, 68) 0 0 1px 0, rgba(60, 130, 120, .6) 0 0 1px 0 inset, rgb(0, 0, 0) 0 0 10px 0;
   padding: 8px 13px;
 }
 /* «Дышащие» углы панелей — тонкая линия по рамке, без квадратов. */
@@ -430,7 +432,9 @@ function ensurePursPopup(): HTMLElement | null {
   el.style.boxShadow = 'rgba(93, 185, 198, .2) 1px 1px 2px 0, rgba(93, 185, 198, .3) -1px -1px 2px 0'
   el.style.fontSize = '12.8px'
   el.style.fontFamily = 'NFSWSubHeadline, Prototype, Arial'
-  el.style.padding = '10px 10px 5px'
+  el.style.padding = '8px 10px 5px'
+  el.style.width = 'auto'
+  el.style.height = 'auto'
   el.style.display = 'none'
   document.documentElement.appendChild(el)
   pursPopup = el

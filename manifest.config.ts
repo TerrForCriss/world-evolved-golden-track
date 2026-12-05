@@ -5,7 +5,7 @@ export default defineManifest({
   name: 'Золотой заезд часа',
   description:
     'Подсвечивает золотым на карте мира трассу, которая сейчас является «Золотым заездом часа» на world-evolved.ru.',
-  version: '0.4.6',
+  version: '0.4.7',
 
   icons: {
     16: 'icons/icon-16.png',
