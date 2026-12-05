@@ -513,8 +513,9 @@ function setPursuitLayerVisible(visible: boolean): void {
 
 /** Добавляем в панель настроек карты строку «ПОГОНИ» в том же стиле. */
 function ensurePursuitToggle(): void {
+  if (document.getElementById('toggle-pursuits')) return
   const container = document.querySelector('.map-ui__options_list_layer_toggle')
-  if (!container || container.querySelector('#toggle-pursuits')) return
+  if (!container) return
 
   const input = document.createElement('input')
   input.className = 'map-control toggle'
@@ -523,6 +524,7 @@ function ensurePursuitToggle(): void {
   input.checked = pursuitsShown
 
   const label = document.createElement('label')
+  label.id = 'toggle-pursuits-label'
   label.htmlFor = 'toggle-pursuits'
   label.textContent = 'ПОГОНИ'
 
@@ -532,6 +534,11 @@ function ensurePursuitToggle(): void {
   })
 
   container.append(input, label)
+}
+
+function removePursuitToggle(): void {
+  document.getElementById('toggle-pursuits')?.remove()
+  document.getElementById('toggle-pursuits-label')?.remove()
 }
 
 /** Перехватываем L.marker, как только Leaflet станет доступен на странице. */
@@ -944,8 +951,10 @@ function setEnabled(value: boolean): void {
   enabled = value
   if (enabled) {
     decorateAll()
+    ensurePursuitToggle()
   } else {
     clearHighlights()
+    removePursuitToggle()
   }
   setPursuitLayerVisible(enabled && pursuitsShown)
   applyHidden()
@@ -989,7 +998,7 @@ function init(): void {
   window.setInterval(() => void updateGoldenAndLobbies(), REFRESH_LOBBY_MS)
   // Панель настроек карты и карта могут появиться позже — добиваем настройку.
   window.setInterval(() => {
-    ensurePursuitToggle()
+    if (enabled) ensurePursuitToggle()
     setupPursuits()
   }, 1000)
 }
