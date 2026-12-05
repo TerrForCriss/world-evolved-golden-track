@@ -4,3 +4,5 @@ backups/
 *.zip
 *.log
 .DS_Store
+
+*.sha256
