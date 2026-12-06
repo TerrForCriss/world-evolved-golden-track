@@ -62,6 +62,19 @@ const MM_MODE_ICONS: Record<string, string> = {
 // Режимы, у которых значок на карте красный (погоня), а не голубой — нужен другой фильтр золота.
 const RED_MODES = new Set(['ESCAPE', 'TEAM_ESCAPE'])
 
+// Ряд классов машин (как на странице «Поиск гонок»): кликами включаем/выключаем показ трасс класса.
+const CLASS_FILTER: Array<{ cls: string; icon: string }> = [
+  { cls: 'X', icon: `${MM_IMG}carclasses/X.png` },
+  { cls: 'S', icon: `${MM_IMG}carclasses/S.png` },
+  { cls: 'A', icon: `${MM_IMG}carclasses/A.png` },
+  { cls: 'B', icon: `${MM_IMG}carclasses/B.png` },
+  { cls: 'C', icon: `${MM_IMG}carclasses/C.png` },
+  { cls: 'D', icon: `${MM_IMG}carclasses/D.png` },
+  { cls: 'E', icon: `${MM_IMG}carclasses/E.png` },
+  { cls: 'ALL', icon: `${MM_IMG}carclasses/OR.png` },
+]
+const CLASS_FILTER_KEY = 'we-golden-classes-off'
+
 interface Pursuit {
   name: string
   km: number
@@ -170,6 +183,28 @@ const eventById = new Map<number, WeEvent>()
 let lobbies: LobbyRow[] = []
 // EventId-ы значков сайта, которые нужно скрыть (дубли погоней, показанные как гонки).
 const hiddenEventIds = new Set<number>()
+
+// Классы машин, показ которых выключен пользователем (по умолчанию включены все).
+const disabledClasses = new Set<string>(readDisabledClasses())
+
+function readDisabledClasses(): string[] {
+  try {
+    const raw = localStorage.getItem(CLASS_FILTER_KEY)
+    if (!raw) return []
+    const list = JSON.parse(raw) as unknown
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function writeDisabledClasses(): void {
+  try {
+    localStorage.setItem(CLASS_FILTER_KEY, JSON.stringify([...disabledClasses]))
+  } catch {
+    /* ignore */
+  }
+}
 
 let leafletMap: LeafletMapLike | null = null
 let pursuitLayer: LeafletLayerGroup | null = null
@@ -331,6 +366,14 @@ function injectStyle(): void {
 .we-lobby-row .we-lobby-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .we-lobby-empty { font-size: 12px; color: #cbd5e1; }
 
+#we-classes .we-classes-row { display: flex; flex-wrap: wrap; gap: 6px; }
+#we-classes .we-cls {
+  width: 24px; height: 24px; display: block; cursor: pointer; object-fit: contain;
+  border-radius: 4px; transition: filter .12s, opacity .12s, transform .12s;
+}
+#we-classes .we-cls:hover { transform: translateY(-1px); }
+#we-classes .we-cls.we-cls-off { filter: grayscale(1); opacity: .4; }
+
 /* Режим калибровки */
 #we-edit {
   position: fixed; right: 14px; top: 14px; z-index: 2147483001; width: 320px; max-height: 82vh; overflow: auto;
@@ -411,14 +454,24 @@ function decorateAll(): void {
   updatePursuitGold()
 }
 
-/** Скрываем значки сайта там, где мы показываем свою погоню (совпал EventId). */
+/** Скрываем значки сайта там, где мы показываем свою погоню (совпал EventId), и трассы выключенных классов. */
 function applyHidden(): void {
   for (const marker of allMarkers) {
     const el = marker._icon
     if (!el || el.classList.contains('we-pursuit')) continue
     const id = markerEventId(marker)
-    const hide = enabled && id !== undefined && hiddenEventIds.has(id)
-    const next = hide ? 'none' : ''
+    const ev = id !== undefined ? eventById.get(id) : undefined
+    const cls = ev?.CarClass ?? null
+    const dup = enabled && id !== undefined && hiddenEventIds.has(id)
+    const clsOff = enabled && cls !== null && disabledClasses.has(cls)
+    const next = dup || clsOff ? 'none' : ''
+    if (el.style.display !== next) el.style.display = next
+  }
+  // Значки погоней прячем по классу так же.
+  for (const { p, marker } of pursuitMarkers) {
+    const el = marker._icon
+    if (!el) continue
+    const next = enabled && disabledClasses.has(p.cls) ? 'none' : ''
     if (el.style.display !== next) el.style.display = next
   }
 }
@@ -888,6 +941,15 @@ function setIcon(img: HTMLImageElement | null, url: string | null): void {
   }
 }
 
+/** Обновляем вид кнопок классов: включён — цветной, выключен — серый. */
+function updateClassButtons(): void {
+  const row = document.getElementById('we-classes-row')
+  if (!row) return
+  for (const img of row.querySelectorAll<HTMLElement>('.we-cls')) {
+    img.classList.toggle('we-cls-off', disabledClasses.has(img.dataset.cls ?? ''))
+  }
+}
+
 function ensurePanels(): HTMLElement | null {
   if (panelsEl && document.documentElement.contains(panelsEl)) return panelsEl
   if (!document.documentElement) return null
@@ -936,9 +998,34 @@ function ensurePanels(): HTMLElement | null {
   })
   lobby.append(lTitle, lList)
 
-  container.append(golden, lobby)
+  const classes = document.createElement('div')
+  classes.id = 'we-classes'
+  classes.className = 'we-panel'
+  const cRow = document.createElement('div')
+  cRow.className = 'we-classes-row'
+  cRow.id = 'we-classes-row'
+  for (const item of CLASS_FILTER) {
+    const img = document.createElement('img')
+    img.className = 'we-cls'
+    img.dataset.cls = item.cls
+    img.alt = item.cls
+    img.title = `Показать/скрыть трассы класса ${item.cls}`
+    img.src = item.icon
+    img.addEventListener('click', () => {
+      if (disabledClasses.has(item.cls)) disabledClasses.delete(item.cls)
+      else disabledClasses.add(item.cls)
+      writeDisabledClasses()
+      updateClassButtons()
+      applyHidden()
+    })
+    cRow.appendChild(img)
+  }
+  classes.append(cRow)
+
+  container.append(golden, lobby, classes)
   document.documentElement.appendChild(container)
   panelsEl = container
+  updateClassButtons()
   return container
 }
 

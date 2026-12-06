@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+  body { background:#0b1020; color:#e5e7eb; font-family:Arial; margin:0; padding:26px; }
+  h2 { margin:0 0 18px; font-weight:600; }
+  .row { display:flex; gap:30px; align-items:flex-end; flex-wrap:wrap; }
+  .item { text-align:center; }
+  .chip { width:56px; height:56px; border-radius:8px; display:flex; align-items:center; justify-content:center;
+    background-image:radial-gradient(at 100% 0%, rgba(48,70,82,.5), rgba(60,100,100,.7), rgba(48,70,82,.5));
+    border:1px solid rgb(38,206,213); box-shadow:rgb(0,0,0) 0 0 10px 0; }
+  .chip.off { opacity:.5; }
+  .cap { margin-top:10px; font-size:13px; color:#9fd8e0; }
+  img { display:block; }
+</style></head>
+<body>
+  <h2>Кнопка вкл/выкл — голубой знак с дымкой (из твоего образца)</h2>
+  <div class="row">
+    <div class="item"><div class="chip"><img src="btn-power-blue.png" width="40" height="40"></div><div class="cap">включено</div></div>
+    <div class="item"><div class="chip off"><img src="btn-power-blue.png" width="40" height="40"></div><div class="cap">выключено</div></div>
+    <div class="item"><div class="chip" style="width:120px;height:120px"><img src="btn-power-blue.png" width="104" height="104"></div><div class="cap">крупно</div></div>
+  </div>
+  <h2 style="margin-top:26px">Реальный размер</h2>
+  <div class="row">
+    <div class="item"><div class="chip" style="width:34px;height:34px"><img src="btn-power-blue.png" width="26" height="26"></div><div class="cap">вкл</div></div>
+    <div class="item"><div class="chip off" style="width:34px;height:34px"><img src="btn-power-blue.png" width="26" height="26"></div><div class="cap">выкл</div></div>
+  </div>
+</body>
+</html>

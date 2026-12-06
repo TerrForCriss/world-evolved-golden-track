@@ -20,10 +20,19 @@ const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const engine = readFileSync(enginePath, 'utf8').replace(/\/\/# sourceMappingURL=.*$/m, '').trim()
 const rawBase = 'https://raw.githubusercontent.com/TerrForCriss/world-evolved-golden-track/main'
 
+// Значок кнопки вкл/выкл (голубой символ питания с дымкой) — берём из design/.
+const iconPath = resolve(root, 'design/btn-power-blue.png')
+if (!existsSync(iconPath)) {
+  console.error('Не найден design/btn-power-blue.png (значок кнопки).')
+  process.exit(1)
+}
+const BTN_ICON = 'data:image/png;base64,' + readFileSync(iconPath).toString('base64')
+
 const bridge = `/* --- Мост состояния и кнопка включения/выключения (userscript) --- */
 (function () {
   var KEY = 'we-golden-enabled';
   var MSG = 'we-golden';
+  var ICON = '${BTN_ICON}';
   function read() { try { return localStorage.getItem(KEY) !== 'false'; } catch (e) { return true; } }
   function post(v) { try { window.postMessage({ source: MSG, type: 'state', enabled: v }, location.origin); } catch (e) {} }
   window.addEventListener('message', function (e) {
@@ -34,9 +43,9 @@ const bridge = `/* --- Мост состояния и кнопка включе�
   function paint(v) {
     var b = document.getElementById('we-us-toggle');
     if (!b) return;
-    b.textContent = v ? '\\u2605 \\u0417\\u0417\\u0427: \\u0432\\u043a\\u043b' : '\\u2605 \\u0417\\u0417\\u0427: \\u0432\\u044b\\u043a\\u043b';
-    b.title = v ? '\\u041d\\u0430\\u0436\\u043c\\u0438\\u0442\\u0435, \\u0447\\u0442\\u043e\\u0431\\u044b \\u0432\\u044b\\u043a\\u043b\\u044e\\u0447\\u0438\\u0442\\u044c' : '\\u041d\\u0430\\u0436\\u043c\\u0438\\u0442\\u0435, \\u0447\\u0442\\u043e\\u0431\\u044b \\u0432\\u043a\\u043b\\u044e\\u0447\\u0438\\u0442\\u044c';
-    b.style.opacity = v ? '1' : '.75';
+    b.title = v ? 'Золотой заезд часа — включено (нажмите, чтобы выключить)' : 'Золотой заезд часа — выключено (нажмите, чтобы включить)';
+    b.style.opacity = v ? '1' : '.45';
+    b.setAttribute('aria-pressed', v ? 'true' : 'false');
   }
   function set(v) { try { localStorage.setItem(KEY, v ? 'true' : 'false'); } catch (e) {} post(v); paint(v); }
   function makeButton() {
@@ -45,9 +54,10 @@ const bridge = `/* --- Мост состояния и кнопка включе�
     b.id = 'we-us-toggle';
     b.type = 'button';
     b.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483000;cursor:pointer;'
-      + 'font-family:NFSWSubHeadline,Prototype,Arial,sans-serif;font-size:12px;letter-spacing:.04em;color:#f9fafb;'
+      + 'width:34px;height:34px;display:flex;align-items:center;justify-content:center;padding:0;'
       + 'background-image:radial-gradient(at 100% 0%, rgba(48,70,82,.5), rgba(60,100,100,.7), rgba(48,70,82,.5));'
-      + 'border:1px solid rgb(38,206,213);border-radius:5px;padding:6px 10px;box-shadow:rgb(0,0,0) 0 0 10px 0;white-space:nowrap;';
+      + 'border:1px solid rgb(38,206,213);border-radius:8px;box-shadow:rgb(0,0,0) 0 0 10px 0;';
+    b.innerHTML = '<img src="' + ICON + '" width="24" height="24" alt="" style="display:block">';
     b.addEventListener('click', function () { set(!read()); });
     (document.body || document.documentElement).appendChild(b);
     // Для старых браузеров: как только появится body — переносим кнопку туда.

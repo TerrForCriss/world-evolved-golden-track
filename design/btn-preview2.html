@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+  body { background:#0b1020; color:#e5e7eb; font-family:Arial; margin:0; padding:26px; }
+  h2 { margin:0 0 18px; font-weight:600; }
+  .row { display:flex; gap:30px; align-items:flex-end; flex-wrap:wrap; }
+  .item { text-align:center; }
+  .chip {
+    width:56px; height:56px; border-radius:8px; display:flex; align-items:center; justify-content:center;
+    background-image:radial-gradient(at 100% 0%, rgba(48,70,82,.5), rgba(60,100,100,.7), rgba(48,70,82,.5));
+    border:1px solid rgb(38,206,213); box-shadow:rgb(0,0,0) 0 0 10px 0; color:#f9fafb;
+  }
+  .chip.grey { opacity:.7; filter:grayscale(1); }
+  .cap { margin-top:10px; font-size:13px; color:#9fd8e0; }
+  svg { display:block; }
+</style></head>
+<body>
+  <h2>Знак: круг разорван сверху, линия внутри круга</h2>
+  <div class="row">
+    <div class="item">
+      <div class="chip">
+        <svg width="40" height="40" viewBox="0 0 48 48">
+          <path d="M21.97 12.16 A13 13 0 1 1 26.03 12.16" fill="none" stroke="#f9fafb" stroke-width="3.6" stroke-linecap="butt"/>
+          <line x1="24" y1="13.8" x2="24" y2="24" stroke="#f9fafb" stroke-width="3.6" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="cap">включено</div>
+    </div>
+    <div class="item">
+      <div class="chip grey">
+        <svg width="40" height="40" viewBox="0 0 48 48">
+          <path d="M21.97 12.16 A13 13 0 1 1 26.03 12.16" fill="none" stroke="#f9fafb" stroke-width="3.6" stroke-linecap="butt"/>
+          <line x1="24" y1="13.8" x2="24" y2="24" stroke="#f9fafb" stroke-width="3.6" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="cap">выключено</div>
+    </div>
+  </div>
+
+  <h2 style="margin-top:26px">Реальный размер (как на карте)</h2>
+  <div class="row">
+    <div class="item"><div class="chip" style="width:32px;height:32px">
+      <svg width="24" height="24" viewBox="0 0 48 48"><path d="M21.97 12.16 A13 13 0 1 1 26.03 12.16" fill="none" stroke="#f9fafb" stroke-width="4" stroke-linecap="butt"/><line x1="24" y1="13.8" x2="24" y2="24" stroke="#f9fafb" stroke-width="4" stroke-linecap="round"/></svg>
+    </div><div class="cap">вкл</div></div>
+    <div class="item"><div class="chip grey" style="width:32px;height:32px">
+      <svg width="24" height="24" viewBox="0 0 48 48"><path d="M21.97 12.16 A13 13 0 1 1 26.03 12.16" fill="none" stroke="#f9fafb" stroke-width="4" stroke-linecap="butt"/><line x1="24" y1="13.8" x2="24" y2="24" stroke="#f9fafb" stroke-width="4" stroke-linecap="round"/></svg>
+    </div><div class="cap">выкл</div></div>
+  </div>
+</body>
+</html>
