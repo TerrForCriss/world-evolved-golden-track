@@ -402,6 +402,33 @@ function injectStyle(): void {
 #we-classes .we-hide-all:hover { color: #ffd54a; text-decoration: underline; }
 #we-classes .we-hide-all.we-hide-all-active { color: #ffd54a; }
 
+/* Поиск гонок: строка рядом с кнопкой вкл/выкл (внизу справа), список выпадает вверх. */
+#we-search {
+  position: fixed; right: 56px; bottom: 14px; z-index: 2147483000;
+  width: 200px; display: flex; flex-direction: column; align-items: stretch;
+  font-family: NFSWSubHeadline, Prototype, Arial, sans-serif;
+}
+#we-search .we-search-list {
+  margin-bottom: 6px; max-height: 42vh; overflow-y: auto; padding: 4px 0;
+  background-image: radial-gradient(at 100% 0%, rgba(48, 70, 82, .5), rgba(60, 100, 100, .7), rgba(48, 70, 82, .5));
+  border-radius: 5px;
+  box-shadow: rgb(68, 68, 68) 0 0 1px 0, rgba(60, 130, 120, .6) 0 0 1px 0 inset, rgb(0, 0, 0) 0 0 10px 0;
+}
+#we-search .we-search-list[hidden] { display: none; }
+#we-search .we-search-item {
+  padding: 4px 10px; font-size: 11px; letter-spacing: .03em; text-transform: uppercase; color: #f9fafb;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#we-search .we-search-item:hover,
+#we-search .we-search-item.is-active { background: rgba(127, 220, 255, .18); color: #ffd54a; }
+#we-search .we-search-empty { padding: 4px 10px; font-size: 11px; color: #94a3b8; }
+#we-search .we-search-input {
+  box-sizing: border-box; width: 100%; padding: 6px 9px; font: inherit; font-size: 12px;
+  color: #f9fafb; background: rgba(10, 14, 20, .85);
+  border: 1px solid rgb(38, 206, 213); border-radius: 6px; box-shadow: rgb(0, 0, 0) 0 0 10px 0; outline: none;
+}
+#we-search .we-search-input::placeholder { color: #94a3b8; }
+
 /* Режим калибровки */
 #we-edit {
   position: fixed; right: 14px; top: 14px; z-index: 2147483001; width: 320px; max-height: 82vh; overflow: auto;
@@ -1332,8 +1359,144 @@ function ensurePanels(): HTMLElement | null {
 
 function applyPanelState(): void {
   const el = ensurePanels()
-  if (!el) return
-  el.style.display = enabled ? 'flex' : 'none'
+  if (el) el.style.display = enabled ? 'flex' : 'none'
+  const search = ensureSearch()
+  if (search) search.style.display = enabled ? 'flex' : 'none'
+}
+
+// ------------------------------------------------------------------ поиск гонок
+
+const SEARCH_ID = 'we-search'
+let searchEl: HTMLElement | null = null
+let searchListEl: HTMLElement | null = null
+let searchInputEl: HTMLInputElement | null = null
+let searchIndex = -1
+let searchItems: string[] = []
+
+/** Имена трасс/погоней, которые сейчас реально есть на карте (по ним можно центрироваться). */
+function onMapNames(): string[] {
+  const names = new Set<string>()
+  for (const marker of allMarkers) {
+    const el = marker._icon
+    if (!el || el.style.display === 'none' || el.classList.contains('we-pursuit')) continue
+    const id = markerEventId(marker)
+    const ev = id !== undefined ? eventById.get(id) : undefined
+    if (ev?.EventName) names.add(ev.EventName)
+  }
+  for (const { p, marker } of pursuitMarkers) {
+    const el = marker._icon
+    if (el && el.style.display !== 'none') names.add(p.name)
+  }
+  return [...names].sort((a, b) => a.localeCompare(b, 'ru'))
+}
+
+function highlightSearch(): void {
+  if (!searchListEl) return
+  const nodes = searchListEl.querySelectorAll<HTMLElement>('.we-search-item')
+  nodes.forEach((n, i) => n.classList.toggle('is-active', i === searchIndex))
+  nodes[searchIndex]?.scrollIntoView({ block: 'nearest' })
+}
+
+function hideSearchList(): void {
+  if (searchListEl) searchListEl.hidden = true
+  searchIndex = -1
+}
+
+function selectSearch(name: string): void {
+  if (searchInputEl) searchInputEl.value = name
+  hideSearchList()
+  // Центрируем карту на найденной трассе (с лёгким приближением).
+  centerOnMarker(findMarkerByName(name))
+}
+
+/** Фильтруем список по первым символам (совпадение с начала названия). */
+function renderSearchList(query: string): void {
+  if (!searchListEl) return
+  const q = query.trim().toUpperCase()
+  const all = onMapNames()
+  searchItems = q ? all.filter((n) => n.toUpperCase().startsWith(q)) : all
+
+  searchListEl.textContent = ''
+  if (!searchItems.length) {
+    searchIndex = -1
+    const empty = document.createElement('div')
+    empty.className = 'we-search-empty'
+    empty.textContent = 'Ничего не найдено'
+    searchListEl.appendChild(empty)
+  } else {
+    searchIndex = 0
+    searchItems.forEach((name, i) => {
+      const item = document.createElement('div')
+      item.className = 'we-search-item' + (i === 0 ? ' is-active' : '')
+      item.textContent = name
+      item.title = name
+      // mousedown, чтобы выбрать до потери фокуса полем ввода.
+      item.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        selectSearch(name)
+      })
+      searchListEl!.appendChild(item)
+    })
+  }
+  searchListEl.hidden = false
+}
+
+/** Создаём строку поиска рядом с кнопкой вкл/выкл (один раз). */
+function ensureSearch(): HTMLElement | null {
+  if (searchEl && document.documentElement.contains(searchEl)) return searchEl
+  if (!document.documentElement) return null
+
+  const wrap = document.createElement('div')
+  wrap.id = SEARCH_ID
+
+  const list = document.createElement('div')
+  list.className = 'we-search-list'
+  list.hidden = true
+
+  const input = document.createElement('input')
+  input.type = 'text'
+  input.className = 'we-search-input'
+  input.placeholder = 'Поиск гонки…'
+  input.autocomplete = 'off'
+  input.spellcheck = false
+
+  input.addEventListener('focus', () => renderSearchList(input.value))
+  input.addEventListener('input', () => renderSearchList(input.value))
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (searchItems.length) {
+        searchIndex = (searchIndex + 1) % searchItems.length
+        highlightSearch()
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (searchItems.length) {
+        searchIndex = (searchIndex - 1 + searchItems.length) % searchItems.length
+        highlightSearch()
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      const name = searchItems[searchIndex] ?? searchItems[0]
+      if (name) selectSearch(name)
+    } else if (e.key === 'Escape') {
+      hideSearchList()
+      input.blur()
+    }
+  })
+
+  wrap.append(list, input)
+  document.documentElement.appendChild(wrap)
+
+  // Клик вне поиска — прячем список.
+  document.addEventListener('mousedown', (e) => {
+    if (!wrap.contains(e.target as Node)) hideSearchList()
+  })
+
+  searchEl = wrap
+  searchListEl = list
+  searchInputEl = input
+  return wrap
 }
 
 function renderGolden(): void {
@@ -1679,6 +1842,7 @@ function init(): void {
   listenForState()
   hookLeaflet()
   ensurePanels()
+  ensureSearch()
   removePursuitToggle()
   if (editMode) renderEditPanel()
   // Диагностика: ?we-debug=1 — посмотреть, какие EventId сейчас подсвечены.
