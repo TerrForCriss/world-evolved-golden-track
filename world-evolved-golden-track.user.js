@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Золотой заезд часа
 // @namespace    https://github.com/TerrForCriss/world-evolved-golden-track
-// @version      0.6.0
+// @version      0.6.1
 // @description  Подсвечивает золотым трассу «Золотого заезда часа» на карте мира world-evolved.ru, значки погоней и список открытых лобби.
 // @author       TerrForCriss
 // @match        https://world-evolved.ru/worldmap*
@@ -12,7 +12,7 @@
 // @downloadURL  https://raw.githubusercontent.com/TerrForCriss/world-evolved-golden-track/main/world-evolved-golden-track.user.js
 // @supportURL   https://github.com/TerrForCriss/world-evolved-golden-track
 // ==/UserScript==
-// we-build: version=0.6.0 engine-sha256=b8409b37e60c3509fe02e381a59c4799887899cd839ffa7d9e62ba1b7a5d315c
+// we-build: version=0.6.1 engine-sha256=b8409b37e60c3509fe02e381a59c4799887899cd839ffa7d9e62ba1b7a5d315c
 /* --- Мост состояния и кнопка включения/выключения (userscript) --- */
 (function () {
   var KEY = 'we-golden-enabled';
