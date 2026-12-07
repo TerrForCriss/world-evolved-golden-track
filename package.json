@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "icons": "powershell -ExecutionPolicy Bypass -File scripts/make-icons.ps1",
-    "build": "node tools/build-races-stats.mjs && tsc --noEmit && vite build",
+    "build": "node tools/build-races-stats.mjs && tsc --noEmit && node scripts/build.mjs",
     "stats:embed": "node tools/build-races-stats.mjs",
     "pursuit:icon": "node tools/build-pursuit-icons.mjs",
     "zip": "node scripts/zip.mjs",

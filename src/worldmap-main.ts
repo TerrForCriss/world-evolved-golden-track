@@ -995,9 +995,12 @@ async function updateGoldenAndLobbies(): Promise<void> {
 // ------------------------------------ поп-ап трассы сайта: блок подробностей
 
 let popRaf = 0
+let popResizeObs: ResizeObserver | null = null
 
 /** Убираем наши дополнения из поп-апа (при выключении). */
 function cleanupPopup(): void {
+  popResizeObs?.disconnect()
+  popResizeObs = null
   const pop = document.querySelector<HTMLElement>('.map-ui__popup-event')
   if (pop) {
     pop.classList.remove('we-pp', 'we-pp-open')
@@ -1115,10 +1118,11 @@ function buildPopupDetails(
 
   // Как только блок стал видимым (раскрытие поп-апа), ширина появляется — настраиваем строку.
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(() => {
+    popResizeObs?.disconnect()
+    popResizeObs = new ResizeObserver(() => {
       if (carsBox.clientWidth > 0) refreshCarMarquees()
     })
-    ro.observe(carsBox)
+    popResizeObs.observe(carsBox)
   }
 
   // Разворачивание/сворачивание — по оригинальной кнопке «...».
@@ -1727,9 +1731,25 @@ function init(): void {
   applyPanelState()
 
   // Следим за поп-апом трассы сайта и дополняем его блоком «ПОДРОБНЕЕ».
+  // Наблюдаем весь документ, но реагируем только на изменения, связанные с поп-апом,
+  // чтобы не просыпаться на каждое изменение DOM карты.
   window.requestAnimationFrame(() => enhancePopup())
   whenDomReady(() => {
-    const popObserver = new MutationObserver(() => {
+    const touchesPopup = (n: Node | null): boolean => {
+      if (!n || n.nodeType !== 1) return false
+      const el = n as Element
+      return (
+        el.classList.contains('map-ui__popup-event') ||
+        !!el.querySelector('.map-ui__popup-event')
+      )
+    }
+    const relevantPopupMutation = (m: MutationRecord): boolean => {
+      const t = m.target
+      if (t && t.nodeType === 1 && (t as Element).closest?.('.map-ui__popup-event')) return true
+      return Array.from(m.addedNodes).some(touchesPopup) || Array.from(m.removedNodes).some(touchesPopup)
+    }
+    const popObserver = new MutationObserver((mutations) => {
+      if (!mutations.some(relevantPopupMutation)) return
       if (popRaf) return
       popRaf = window.requestAnimationFrame(() => {
         popRaf = 0

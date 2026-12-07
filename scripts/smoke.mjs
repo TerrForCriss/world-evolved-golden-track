@@ -3,6 +3,7 @@
 // Запуск: npm run smoke
 // Ловит изменения чужого API/DOM до того, как о них сообщат игроки.
 import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,7 +24,14 @@ async function main() {
     const html = await res.text()
     check('matchmaking: HTTP ok', res.ok, `HTTP ${res.status}`)
     check('matchmaking: #boosted_event_name', html.includes('boosted_event_name'))
-    check('matchmaking: .lobby-item-inner', html.includes('lobby-item-inner'))
+    check('matchmaking: контейнер lobby-list', html.includes('lobby-list'))
+    // Список лобби может быть пустым — тогда .lobby-item-inner отсутствует законно.
+    const hasLobbyEntry = html.includes('lobby-item')
+    check(
+      'matchmaking: разметка лобби',
+      !hasLobbyEntry || html.includes('lobby-item-inner'),
+      hasLobbyEntry ? '.lobby-item-inner' : 'лобби сейчас нет',
+    )
   } catch (e) {
     check('matchmaking: доступен', false, String(e))
   }
@@ -59,6 +67,20 @@ async function main() {
     check('userscript: кнопка we-us-toggle', js.includes('we-us-toggle'))
     check('userscript: нет sourceMappingURL', !js.includes('sourceMappingURL'))
     check('userscript: AbortController и EventId', js.includes('AbortController') && js.includes('EventId'))
+
+    // Userscript должен быть собран из текущего dist (иначе ZIP и userscript разойдутся).
+    const enginePath = resolve(root, 'dist/src/worldmap-main.js')
+    if (existsSync(enginePath)) {
+      const engine = readFileSync(enginePath, 'utf8').replace(/\/\/# sourceMappingURL=.*$/m, '').trim()
+      const engineHash = createHash('sha256').update(engine).digest('hex')
+      check(
+        'userscript: собран из текущего dist',
+        js.includes(`engine-sha256=${engineHash}`),
+        `engine-sha256=${engineHash.slice(0, 12)}…`,
+      )
+    } else {
+      check('userscript: dist доступен для сверки', false, 'нет dist/src/worldmap-main.js')
+    }
   }
 
   const failed = checks.filter((c) => !c.ok)

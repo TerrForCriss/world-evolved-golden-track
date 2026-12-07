@@ -3,6 +3,7 @@
 // только шапку userscript и «мост» состояния (localStorage + кнопка вкл/выкл + postMessage).
 // Запуск: npm run build && npm run userscript
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -18,6 +19,8 @@ if (!existsSync(enginePath)) {
 
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const engine = readFileSync(enginePath, 'utf8').replace(/\/\/# sourceMappingURL=.*$/m, '').trim()
+// Отпечаток движка — по нему smoke проверяет, что userscript собран из текущего dist.
+const engineHash = createHash('sha256').update(engine).digest('hex')
 const rawBase = 'https://raw.githubusercontent.com/TerrForCriss/world-evolved-golden-track/main'
 
 // Значок кнопки вкл/выкл (голубой символ питания с дымкой) — берём из design/.
@@ -90,9 +93,14 @@ const header = `// ==UserScript==
 // ==/UserScript==
 `
 
-const out = `${header}\n${bridge}\n${engine}\n`
+const out = `${header}// we-build: version=${pkg.version} engine-sha256=${engineHash}\n${bridge}\n${engine}\n`
 writeFileSync(outPath, out, 'utf8')
 // Копия для отладочного загрузчика (tools/dev-userscript) — чтобы расширение-загрузчик всегда было свежим.
 const devCopy = resolve(root, 'tools/dev-userscript/us.js')
 if (existsSync(dirname(devCopy))) writeFileSync(devCopy, out, 'utf8')
+// Контрольная сумма всегда пересчитывается вместе с userscript — не остаётся устаревшей.
+const outHash = createHash('sha256').update(out, 'utf8').digest('hex')
+const shaPath = resolve(root, 'world-evolved-golden-track.user.js.sha256')
+writeFileSync(shaPath, `${outHash}  world-evolved-golden-track.user.js\n`, 'utf8')
 console.log(`✓ ${outPath} (${Buffer.byteLength(out)} байт, версия ${pkg.version})`)
+console.log(`✓ ${shaPath} (sha256 ${outHash})`)

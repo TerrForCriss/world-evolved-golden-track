@@ -6,6 +6,7 @@ backups/
 .DS_Store
 
 *.sha256
+!world-evolved-golden-track.user.js.sha256
 tools/dev-userscript/us.js
 
 # Рабочие/временные материалы (не нужны для сборки и релиза)
