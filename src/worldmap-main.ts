@@ -14,11 +14,16 @@
  */
 
 import { PURSUIT_ICON } from './pursuit-icon'
+import { PURSUIT_TE_ICON } from './pursuit-te-icon'
+import { RACES_STATS } from './races-stats'
 
 const MATCHMAKING_FRAGMENT = 'https://world-evolved.ru/stats/matchmaking/?raw=y'
 const WORLDMAP_API = 'https://core.world-evolved.ru:9000/WorldMap'
 const REFRESH_EVENTS_MS = 5 * 60 * 1000
-const REFRESH_LOBBY_MS = 15 * 1000
+// «Золотой заезд» и открытые лобби проверяем каждые полчаса по часам — в HH:00:01 и HH:30:01,
+// привязано к времени суток, а не к моменту запуска.
+const GOLDEN_PERIOD_MS = 30 * 60 * 1000
+const GOLDEN_TICK_OFFSET_MS = 1000
 // Страховочный «добивающий» интервал (карта/настройки могут появиться позже).
 const RESYNC_MS = 10 * 1000
 const FETCH_TIMEOUT_MS = 10 * 1000
@@ -134,6 +139,10 @@ interface LatLng {
 interface LeafletMapLike {
   addLayer(layer: unknown): unknown
   removeLayer(layer: unknown): unknown
+  setView(latlng: LatLng, zoom?: number, options?: unknown): unknown
+  getZoom(): number
+  setMaxBounds?(bounds: unknown): void
+  options?: { maxBoundsViscosity?: number; maxBounds?: unknown }
 }
 
 interface LeafletLayerGroup {
@@ -304,6 +313,17 @@ function injectStyle(): void {
   filter: hue-rotate(-140deg) saturate(1.5) brightness(1.16)
     drop-shadow(0 0 8px rgba(255, 190, 0, .95));
 }
+/* Золотой заезд: значок сразу крупнее остальных на 25% и плавно «дышит» размером. */
+.leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span,
+.leaflet-marker-icon.event-marker.we-pursuit-gold > span {
+  transform-origin: center center;
+  transform: scale(1.25);
+  animation: we-gold-breathe 2.6s ease-in-out infinite;
+}
+@keyframes we-gold-breathe {
+  0%, 100% { transform: scale(1.25); }
+  50%      { transform: scale(1.33); }
+}
 
 /* Окно погони — это Leaflet-тултип (сам следит за значком при зуме/сдвиге);
    внутри используем классы сайта, поэтому вид совпадает с поп-апом трассы. */
@@ -373,6 +393,14 @@ function injectStyle(): void {
 }
 #we-classes .we-cls:hover { transform: translateY(-1px); }
 #we-classes .we-cls.we-cls-off { filter: grayscale(1); opacity: .4; }
+/* «HIDE ALL» — небольшой текст в конце ряда классов: выключает все включённые классы. */
+#we-classes .we-hide-all {
+  align-self: center; cursor: pointer; font-size: 10px; letter-spacing: .07em;
+  color: #9fd8e0; text-transform: uppercase; white-space: nowrap; user-select: none;
+  padding: 0 2px; transition: color .12s;
+}
+#we-classes .we-hide-all:hover { color: #ffd54a; text-decoration: underline; }
+#we-classes .we-hide-all.we-hide-all-active { color: #ffd54a; }
 
 /* Режим калибровки */
 #we-edit {
@@ -400,6 +428,30 @@ function injectStyle(): void {
   border: 1px solid #475569; border-radius: 6px; padding: 5px; font: inherit;
 }
 #we-edit button:hover { background: #374151; }
+
+/* ---- Дополнение к поп-апу трассы сайта: блок «ПОДРОБНЕЕ» ---- */
+.map-ui__popup-event.we-pp .map-ui__popup-event__leaderboard_list { display: none !important; }
+.map-ui__popup-event.we-pp-open { height: auto !important; }
+.we-pp-details { display: none; margin-top: 4px; margin-bottom: 9px; }
+.map-ui__popup-event.we-pp-open .we-pp-details { display: block; }
+.we-pp-classes {
+  display: flex; justify-content: space-around; gap: 2px; padding: 4px 2px; margin: 2px 0 4px;
+  background: rgba(10, 25, 30, .9); border: 1px solid rgba(38, 106, 173, .2); border-radius: 2px;
+}
+.we-pp-cls { border: 1px solid transparent; width: 22px; height: 21px; border-radius: 3px; padding: 0; background: none; cursor: pointer; }
+.we-pp-cls img { display: block; width: 21px; height: 21px; pointer-events: none; }
+.we-pp-cls:hover { filter: drop-shadow(black 0 0 4px) brightness(70%); }
+.we-pp-cls.we-on { filter: drop-shadow(black 0 0 4px); border: 1px solid rgba(245, 210, 25, .8); box-shadow: rgba(245, 210, 25, .8) 0 0 5px, rgb(245, 210, 25) 0 0 5px inset; }
+.we-pp-row { display: flex; align-items: center; gap: 7px; font-size: 16px; line-height: 1.25; }
+.we-pp-ico { width: 20px; text-align: center; flex: 0 0 auto; }
+.we-pp-cup { color: #f5d219; text-shadow: rgba(245, 210, 25, .5) 0 0 4px; }
+.we-pp-sigma { color: #f5d219; font-weight: 700; }
+.we-pp-time { color: rgb(76, 178, 255); letter-spacing: .3px; }
+.we-pp-popular { color: #f5d219; margin-top: 5px; letter-spacing: .5px; text-transform: uppercase; }
+.we-pp-car { display: block; overflow: hidden; white-space: nowrap; color: #e6e6e6; font-style: italic; letter-spacing: .3px; text-transform: uppercase; }
+.we-pp-car .we-marquee-content { display: inline-block; white-space: nowrap; will-change: transform; }
+.we-pp-car.is-scrolling .we-marquee-content { animation: we-pursuit-marquee 8s linear 1s infinite; }
+.we-pp-car .we-marquee-item { display: inline-block; white-space: nowrap; padding-right: 44px; }
 `
   ;root.appendChild(style)
 }
@@ -467,13 +519,8 @@ function applyHidden(): void {
     const next = dup || clsOff ? 'none' : ''
     if (el.style.display !== next) el.style.display = next
   }
-  // Значки погоней прячем по классу так же.
-  for (const { p, marker } of pursuitMarkers) {
-    const el = marker._icon
-    if (!el) continue
-    const next = enabled && disabledClasses.has(p.cls) ? 'none' : ''
-    if (el.style.display !== next) el.style.display = next
-  }
+  // Значки погоней класс-фильтром не трогаем: их видимостью управляет только кнопка «TE»
+  // (включение/выключение слоя погоней). Иначе после «HIDE ALL» погони не вернуть.
 }
 
 function clearHighlights(): void {
@@ -489,31 +536,81 @@ function clearHighlights(): void {
   for (const { marker } of pursuitMarkers) marker.closeTooltip?.()
 }
 
+/** Находим маркер трассы/погони по имени (для подсветки и центрирования). */
+function findMarkerByName(name: string | null): LeafletMarker | null {
+  if (!name) return null
+  const clean = name.replace(/\s*\(TR\)\s*$/i, '').trim()
+  // Сначала погоня (её имя приоритетнее дубликата-гонки в API).
+  const pursuit = pursuitMarkers.find((x) => matchesName(x.p.name, clean))?.marker
+  if (pursuit) return pursuit
+  const event = lastEvents.find((e) => matchesName(e.EventName, clean))
+  if (event && event.EventId !== undefined) {
+    for (const m of allMarkers) {
+      if (markerEventId(m) === event.EventId && m._icon && m._icon.style.display !== 'none') return m
+    }
+  }
+  return null
+}
+
 /** Подсвечиваем значок трассы/погони на карте (при наведении на имя). */
 function setFocus(name: string | null): void {
   for (const marker of allMarkers) marker._icon?.classList.remove('we-focus')
-  if (!name) return
-
-  const clean = name.replace(/\s*\(TR\)\s*$/i, '').trim()
-
-  // Сначала погоня (её имя приоритетнее дубликата-гонки в API).
-  let marker: LeafletMarker | undefined = pursuitMarkers.find((x) => matchesName(x.p.name, clean))?.marker
-
-  if (!marker) {
-    const event = lastEvents.find((e) => matchesName(e.EventName, clean))
-    if (event && event.EventId !== undefined) {
-      const id = event.EventId
-      for (const m of allMarkers) {
-        if (markerEventId(m) === id && m._icon && m._icon.style.display !== 'none') {
-          marker = m
-          break
-        }
-      }
-    }
-  }
-
+  const marker = findMarkerByName(name)
   if (marker?._icon) marker._icon.classList.add('we-focus')
 }
+
+/** Центрируем карту на маркере и увеличиваем масштаб примерно в 1,5 раза. */
+function centerOnMarker(marker: LeafletMarker | null): void {
+  if (!marker || !leafletMap) return
+  try {
+    const ll = marker.getLatLng()
+    const zoom = leafletMap.getZoom() + Math.log2(1.5)
+    leafletMap.setView(ll, zoom, { animate: true })
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Ограничение панорамирования: оставляем, но расширяем исходные границы примерно в 1,5 раза,
+ *  чтобы крайние поп-апы (напр. Rockport Turnpike) помещались на экране. */
+const BOUNDS_EXPAND = 1.5
+// Расширенные на 50% границы сайта [[-2664,50],[4475,11200]] — запасной вариант, если не удалось
+// прочитать исходные границы с карты Leaflet.
+const BOUNDS_FALLBACK: [[number, number], [number, number]] = [
+  [-4448.75, -2737.5],
+  [6259.75, 13987.5],
+]
+let boundsExpanded = false
+
+function relaxMapBounds(): void {
+  if (!leafletMap || boundsExpanded) return
+  try {
+    const w = window as unknown as {
+      L?: { latLngBounds?: (a: unknown, b?: unknown) => unknown }
+    }
+    const orig = leafletMap.options?.maxBounds as
+      | { getSouthWest?: () => LatLng; getNorthEast?: () => LatLng }
+      | undefined
+    const sw = orig?.getSouthWest?.()
+    const ne = orig?.getNorthEast?.()
+    if (w.L?.latLngBounds && sw && ne) {
+      const dLat = ((ne.lat - sw.lat) * (BOUNDS_EXPAND - 1)) / 2
+      const dLng = ((ne.lng - sw.lng) * (BOUNDS_EXPAND - 1)) / 2
+      const expanded = w.L.latLngBounds(
+        [sw.lat - dLat, sw.lng - dLng],
+        [ne.lat + dLat, ne.lng + dLng],
+      )
+      leafletMap.setMaxBounds?.(expanded)
+    } else {
+      leafletMap.setMaxBounds?.(BOUNDS_FALLBACK)
+    }
+    boundsExpanded = true
+  } catch {
+    /* ignore */
+  }
+}
+
+// Авто-смена ротации отключена: оставляем ротацию, выбранную на сайте (переключаем вручную).
 
 // ------------------------------------------------------------- значки погоней
 
@@ -647,33 +744,15 @@ function setPursuitLayerVisible(visible: boolean): void {
       /* ignore */
     }
   }
+  // Сбрасываем возможное устаревшее скрытие значков погоней (напр. после «HIDE ALL»).
+  if (visible) {
+    for (const { marker } of pursuitMarkers) {
+      if (marker._icon && marker._icon.style.display === 'none') marker._icon.style.display = ''
+    }
+  }
 }
 
-/** Добавляем в панель настроек карты строку «ПОГОНИ» в том же стиле. */
-function ensurePursuitToggle(): void {
-  if (document.getElementById('toggle-pursuits')) return
-  const container = document.querySelector('.map-ui__options_list_layer_toggle')
-  if (!container) return
-
-  const input = document.createElement('input')
-  input.className = 'map-control toggle'
-  input.id = 'toggle-pursuits'
-  input.type = 'checkbox'
-  input.checked = pursuitsShown
-
-  const label = document.createElement('label')
-  label.id = 'toggle-pursuits-label'
-  label.htmlFor = 'toggle-pursuits'
-  label.textContent = 'ПОГОНИ'
-
-  input.addEventListener('change', () => {
-    pursuitsShown = input.checked
-    setPursuitLayerVisible(enabled && pursuitsShown)
-  })
-
-  container.append(input, label)
-}
-
+/** Убираем старый тумблер «ПОГОНИ» из панели настроек карты (теперь он в ряду классов). */
 function removePursuitToggle(): void {
   document.getElementById('toggle-pursuits')?.remove()
   document.getElementById('toggle-pursuits-label')?.remove()
@@ -699,7 +778,6 @@ function hookLeaflet(): void {
           decorate(marker)
           applyHidden()
           if (enabled) {
-            ensurePursuitToggle()
             setupPursuits()
           }
         })
@@ -914,6 +992,172 @@ async function updateGoldenAndLobbies(): Promise<void> {
   }
 }
 
+// ------------------------------------ поп-ап трассы сайта: блок подробностей
+
+let popRaf = 0
+
+/** Убираем наши дополнения из поп-апа (при выключении). */
+function cleanupPopup(): void {
+  const pop = document.querySelector<HTMLElement>('.map-ui__popup-event')
+  if (pop) {
+    pop.classList.remove('we-pp', 'we-pp-open')
+    pop.querySelector('.we-pp-details')?.remove()
+    delete pop.dataset.weName
+  }
+}
+
+/** Дополняем поп-ап сайта блоком подробностей (данные встроены из базы трасс). */
+function enhancePopup(): void {
+  if (!enabled) return
+  const pop = document.querySelector<HTMLElement>('.map-ui__popup-event')
+  if (!pop || !document.documentElement.contains(pop)) return
+  const nameEl = pop.querySelector('.map-ui__popup-event__header_marque-name')
+  const name = nameEl?.textContent?.trim() ?? ''
+  if (!name) return
+  if (pop.dataset.weName === name && pop.querySelector('.we-pp-details')) return
+
+  pop.dataset.weName = name
+  pop.classList.remove('we-pp', 'we-pp-open')
+  pop.querySelector('.we-pp-details')?.remove()
+
+  const img = pop.querySelector<HTMLImageElement>('.map-ui__popup-event__info-event-img')
+  const trackId = /\/content\/tracks\/(\d+)\.png/.exec(img?.getAttribute('src') ?? '')?.[1]
+  const data = trackId ? RACES_STATS.tracks[trackId] : null
+  if (!data) return
+  const classes = Object.keys(data).filter((c) => CLASS_ICONS[c])
+  if (!classes.length) return
+
+  pop.classList.add('we-pp')
+  buildPopupDetails(pop, data, classes)
+}
+
+function buildPopupDetails(
+  pop: HTMLElement,
+  data: Record<string, [string | null, string | null, number[]]>,
+  classes: string[],
+): void {
+  const details = document.createElement('div')
+  details.className = 'we-pp-details'
+
+  const rowCls = document.createElement('div')
+  rowCls.className = 'we-pp-classes'
+  const buttons = new Map<string, HTMLElement>()
+  for (const c of classes) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'we-pp-cls'
+    b.title = c
+    const img = document.createElement('img')
+    img.src = CLASS_ICONS[c]
+    img.alt = c
+    img.width = 21
+    b.appendChild(img)
+    b.addEventListener('click', () => show(c))
+    buttons.set(c, b)
+    rowCls.appendChild(b)
+  }
+
+  const bestRow = document.createElement('div')
+  bestRow.className = 'we-pp-row'
+  const bestIco = document.createElement('span')
+  bestIco.className = 'we-pp-ico we-pp-cup'
+  bestIco.textContent = '\u{1F3C6}'
+  const bestVal = document.createElement('span')
+  bestVal.className = 'we-pp-time'
+  bestRow.append(bestIco, bestVal)
+
+  const avgRow = document.createElement('div')
+  avgRow.className = 'we-pp-row'
+  const avgIco = document.createElement('span')
+  avgIco.className = 'we-pp-ico we-pp-sigma'
+  avgIco.textContent = '\u03A3'
+  const avgVal = document.createElement('span')
+  avgVal.className = 'we-pp-time'
+  avgRow.append(avgIco, avgVal)
+
+  const popTitle = document.createElement('div')
+  popTitle.className = 'we-pp-popular'
+  popTitle.textContent = 'POPULAR CARS:'
+  const carsBox = document.createElement('div')
+  carsBox.className = 'we-pp-cars'
+
+  details.append(rowCls, bestRow, avgRow, popTitle, carsBox)
+  const control = pop.querySelector('.map-ui__popup-event__control-leaderboard')
+  if (control) pop.insertBefore(details, control)
+  else pop.appendChild(details)
+
+  function show(cls: string): void {
+    for (const [c, b] of buttons) b.classList.toggle('we-on', c === cls)
+    const st = data[cls] ?? [null, null, []]
+    bestVal.textContent = st[0] ?? '\u2014'
+    avgVal.textContent = st[1] ?? '\u2014'
+    carsBox.textContent = ''
+    for (const idx of st[2].slice(0, 3)) {
+      const carName = RACES_STATS.cars[idx]
+      if (!carName) continue
+      const el = document.createElement('div')
+      el.className = 'we-pp-car'
+      el.textContent = carName
+      carsBox.appendChild(el)
+    }
+    window.requestAnimationFrame(() => {
+      for (const el of carsBox.querySelectorAll<HTMLElement>('.we-pp-car')) setupCarMarquee(el)
+    })
+  }
+
+  // Бегущая строка машин: пересобираем, когда блок подробностей реально виден
+  // (в свёрнутом виде ширина = 0, поэтому раньше строку не получалось измерить).
+  const refreshCarMarquees = (): void => {
+    window.requestAnimationFrame(() => {
+      for (const el of carsBox.querySelectorAll<HTMLElement>('.we-pp-car')) setupCarMarquee(el)
+    })
+  }
+
+  // Как только блок стал видимым (раскрытие поп-апа), ширина появляется — настраиваем строку.
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (carsBox.clientWidth > 0) refreshCarMarquees()
+    })
+    ro.observe(carsBox)
+  }
+
+  // Разворачивание/сворачивание — по оригинальной кнопке «...».
+  pop.querySelector('label[for="toggle-leaderboard-block"]')?.addEventListener('click', () => {
+    pop.classList.toggle('we-pp-open')
+    if (pop.classList.contains('we-pp-open')) refreshCarMarquees()
+  })
+
+  // стартовый класс: из значка класса в шапке поп-апа, иначе первый доступный
+  const headIcon = pop.querySelector<HTMLImageElement>('.map-ui__popup-event__header-car-class-icon')
+  const hc = /\/([A-Za-z]+)-[0-9a-f]+\.png/.exec(headIcon?.getAttribute('src') ?? '')?.[1]?.toUpperCase() ?? null
+  show(hc && data[hc] ? hc : classes[0])
+}
+
+/** Бегущая строка названия машины (старт через 1 с), если не помещается. */
+function setupCarMarquee(el: HTMLElement): void {
+  const text = el.dataset.text ?? el.textContent ?? ''
+  el.dataset.text = text
+  if (el.querySelector('.we-marquee-content')) {
+    el.textContent = text
+    el.classList.remove('is-scrolling')
+  }
+  if (el.scrollWidth <= el.clientWidth + 1) return
+  el.textContent = ''
+  const content = document.createElement('span')
+  content.className = 'we-marquee-content'
+  for (let i = 0; i < 2; i++) {
+    const item = document.createElement('span')
+    item.className = 'we-marquee-item'
+    item.textContent = text
+    content.appendChild(item)
+  }
+  el.appendChild(content)
+  const item = content.firstElementChild
+  const w = item instanceof HTMLElement ? item.scrollWidth : el.scrollWidth
+  content.style.animationDuration = `${Math.max(4, w / 45)}s`
+  el.classList.add('is-scrolling')
+}
+
 // ------------------------------------------------------------------ панель
 
 const PANEL_ID = 'we-panels'
@@ -946,7 +1190,18 @@ function updateClassButtons(): void {
   const row = document.getElementById('we-classes-row')
   if (!row) return
   for (const img of row.querySelectorAll<HTMLElement>('.we-cls')) {
+    // Значок погоней отражает их видимость, а не класс машины.
+    if (img.classList.contains('we-cls-pursuit')) {
+      img.classList.toggle('we-cls-off', !pursuitsShown)
+      continue
+    }
     img.classList.toggle('we-cls-off', disabledClasses.has(img.dataset.cls ?? ''))
+  }
+  // Подсвечиваем «HIDE ALL», когда скрыты все классы (повторный клик вернёт всё обратно).
+  const hideAll = row.querySelector<HTMLElement>('.we-hide-all')
+  if (hideAll) {
+    const allOff = CLASS_FILTER.every((i) => disabledClasses.has(i.cls)) && !pursuitsShown
+    hideAll.classList.toggle('we-hide-all-active', allOff)
   }
 }
 
@@ -975,6 +1230,7 @@ function ensurePanels(): HTMLElement | null {
   gText.textContent = '—'
   gText.addEventListener('mouseenter', () => setFocus(goldenName))
   gText.addEventListener('mouseleave', () => setFocus(null))
+  gText.addEventListener('click', () => centerOnMarker(findMarkerByName(goldenName)))
   gName.append(gClass, gMode, gText)
   golden.append(gTitle, gName)
 
@@ -995,6 +1251,11 @@ function ensurePanels(): HTMLElement | null {
   lList.addEventListener('mouseout', (e) => {
     const row = (e.target as HTMLElement | null)?.closest('.we-lobby-name')
     if (row && !row.contains(e.relatedTarget as Node | null)) setFocus(null)
+  })
+  // Клик по трассе лобби — центрируем карту на ней (с лёгким приближением).
+  lList.addEventListener('click', (e) => {
+    const row = (e.target as HTMLElement | null)?.closest('.we-lobby-name')
+    if (row) centerOnMarker(findMarkerByName(row.textContent))
   })
   lobby.append(lTitle, lList)
 
@@ -1020,6 +1281,42 @@ function ensurePanels(): HTMLElement | null {
     })
     cRow.appendChild(img)
   }
+  // Значок погоней: переключатель видимости трасс Team Escape прямо в ряду классов.
+  const pImg = document.createElement('img')
+  pImg.className = 'we-cls we-cls-pursuit'
+  pImg.dataset.cls = '__pursuits'
+  pImg.alt = 'ПОГОНИ'
+  pImg.title = 'Показать/скрыть трассы погоней'
+  pImg.src = PURSUIT_TE_ICON
+  pImg.addEventListener('click', () => {
+    pursuitsShown = !pursuitsShown
+    setPursuitLayerVisible(enabled && pursuitsShown)
+    updateClassButtons()
+  })
+  cRow.appendChild(pImg)
+
+  // «HIDE ALL»: выключает все кнопки классов; повторное нажатие включает все обратно.
+  const hideAll = document.createElement('span')
+  hideAll.className = 'we-hide-all'
+  hideAll.id = 'we-hide-all'
+  hideAll.textContent = 'HIDE ALL'
+  hideAll.title = 'Скрыть/показать трассы всех классов'
+  hideAll.addEventListener('click', () => {
+    const allOff =
+      CLASS_FILTER.every((i) => disabledClasses.has(i.cls)) && !pursuitsShown
+    for (const item of CLASS_FILTER) {
+      if (allOff) disabledClasses.delete(item.cls)
+      else disabledClasses.add(item.cls)
+    }
+    // HIDE ALL прячет и погони (значок TE тоже гаснет); повторный клик возвращает всё.
+    pursuitsShown = allOff
+    writeDisabledClasses()
+    setPursuitLayerVisible(enabled && pursuitsShown)
+    updateClassButtons()
+    applyHidden()
+  })
+  cRow.appendChild(hideAll)
+
   classes.append(cRow)
 
   container.append(golden, lobby, classes)
@@ -1213,7 +1510,7 @@ function setEnabled(value: boolean): void {
   enabled = value
   if (enabled) {
     decorateAll()
-    ensurePursuitToggle()
+    updateClassButtons()
     startPolling()
     startResync()
     // Сразу подтягиваем свежие данные после включения.
@@ -1225,6 +1522,7 @@ function setEnabled(value: boolean): void {
     abortAllInFlight()
     clearHighlights()
     removePursuitToggle()
+    cleanupPopup()
   }
   setPursuitLayerVisible(enabled && pursuitsShown)
   applyHidden()
@@ -1298,15 +1596,36 @@ let lobbyTimer = 0
 let eventsTimer = 0
 let resyncTimer = 0
 
+/** Сколько миллисекунд до ближайшей проверки «золотого заезда» (HH:00:01 или HH:30:01 по местному времени). */
+function goldenTickDelay(from: number): number {
+  const period = GOLDEN_PERIOD_MS
+  let target = Math.floor(from / period) * period + GOLDEN_TICK_OFFSET_MS
+  if (target <= from) target += period
+  return target - from
+}
+
+/** Планируем следующую проверку «золотого заезда»/лобби точно на границе получаса (с задержкой 1 с). */
+function scheduleGolden(): void {
+  if (!enabled) return
+  window.clearTimeout(lobbyTimer)
+  const delay = goldenTickDelay(Date.now())
+  lobbyTimer = window.setTimeout(() => {
+    lobbyTimer = 0
+    if (!enabled) return
+    if (!document.hidden) void updateGoldenAndLobbies()
+    scheduleGolden()
+  }, delay)
+}
+
 function startPolling(): void {
-  if (lobbyTimer || !enabled || document.hidden) return
-  lobbyTimer = window.setInterval(() => void updateGoldenAndLobbies(), REFRESH_LOBBY_MS)
-  eventsTimer = window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
+  if (!enabled || document.hidden) return
+  if (!lobbyTimer) scheduleGolden()
+  if (!eventsTimer) eventsTimer = window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
 }
 
 function stopPolling(): void {
   if (lobbyTimer) {
-    window.clearInterval(lobbyTimer)
+    window.clearTimeout(lobbyTimer)
     lobbyTimer = 0
   }
   if (eventsTimer) {
@@ -1320,8 +1639,10 @@ function startResync(): void {
   if (resyncTimer || !enabled) return
   resyncTimer = window.setInterval(() => {
     if (!enabled) return
-    ensurePursuitToggle()
+    removePursuitToggle()
     setupPursuits()
+    enhancePopup()
+    relaxMapBounds()
   }, RESYNC_MS)
 }
 
@@ -1354,7 +1675,7 @@ function init(): void {
   listenForState()
   hookLeaflet()
   ensurePanels()
-  ensurePursuitToggle()
+  removePursuitToggle()
   if (editMode) renderEditPanel()
   // Диагностика: ?we-debug=1 — посмотреть, какие EventId сейчас подсвечены.
   if (new URLSearchParams(location.search).has('we-debug')) {
@@ -1362,15 +1683,69 @@ function init(): void {
       [...allMarkers]
         .filter((m) => m._icon?.classList.contains('we-gold'))
         .map((m) => ({ id: markerEventId(m), title: m._icon?.title ?? '' }))
+    const dbg = window as unknown as {
+      __weMap?: () => unknown
+      __weRot?: () => string | null
+    }
+    dbg.__weMap = () => {
+      if (!leafletMap) return null
+      const mb = (leafletMap as unknown as { getMaxBounds?: () => unknown }).getMaxBounds?.()
+      const opt = leafletMap.options as { maxBounds?: unknown; maxBoundsViscosity?: number } | undefined
+      const ub = opt?.maxBounds as
+        | { getSouthWest?: () => LatLng; getNorthEast?: () => LatLng }
+        | undefined
+      return {
+        zoom: leafletMap.getZoom(),
+        maxBounds: mb ?? null,
+        center: (leafletMap as unknown as { getCenter?: () => unknown }).getCenter?.() ?? null,
+        boundsCorners:
+          ub?.getSouthWest && ub?.getNorthEast
+            ? { sw: ub.getSouthWest(), ne: ub.getNorthEast() }
+            : null,
+        dbg: {
+          hasSetMaxBounds: typeof leafletMap.setMaxBounds,
+          viscosity: opt?.maxBoundsViscosity,
+          optBoundsType: typeof opt?.maxBounds,
+          hasLBounds: !!(window as unknown as { L?: { latLngBounds?: unknown } }).L?.latLngBounds,
+          expanded: boundsExpanded,
+        },
+      }
+    }
+    dbg.__weRot = () => localStorage.getItem('Rotation')
+    ;(window as unknown as { __weMarkers?: () => unknown[] }).__weMarkers = () => [...allMarkers]
+    ;(window as unknown as { __weGoldenTimer?: () => unknown }).__weGoldenTimer = () => {
+      const now = Date.now()
+      const delay = goldenTickDelay(now)
+      return {
+        now: new Date(now).toLocaleTimeString(),
+        next: new Date(now + delay).toLocaleTimeString(),
+        delayMs: delay,
+        scheduled: lobbyTimer !== 0,
+      }
+    }
   }
   applyPanelState()
+
+  // Следим за поп-апом трассы сайта и дополняем его блоком «ПОДРОБНЕЕ».
+  window.requestAnimationFrame(() => enhancePopup())
+  whenDomReady(() => {
+    const popObserver = new MutationObserver(() => {
+      if (popRaf) return
+      popRaf = window.requestAnimationFrame(() => {
+        popRaf = 0
+        enhancePopup()
+      })
+    })
+    popObserver.observe(document.documentElement, { childList: true, subtree: true })
+  })
 
   // Сайт сам сообщает о конце рендера событий — мгновенно перекрашиваем после смены ротации.
   window.addEventListener('onEventsRendered', () => {
     decorateAll()
     if (enabled) {
-      ensurePursuitToggle()
+      removePursuitToggle()
       setupPursuits()
+      relaxMapBounds()
     }
   })
 
@@ -1389,6 +1764,11 @@ function init(): void {
   })
 }
 
-init()
+// Защита от двойного запуска (например, расширение + userscript в одном окне).
+const engineWindow = window as unknown as { __weEngineLoaded?: boolean }
+if (!engineWindow.__weEngineLoaded) {
+  engineWindow.__weEngineLoaded = true
+  init()
+}
 
 export {}

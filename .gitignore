@@ -6,3 +6,15 @@ backups/
 .DS_Store
 
 *.sha256
+tools/dev-userscript/us.js
+
+# Рабочие/временные материалы (не нужны для сборки и релиза)
+\[Originals\]/
+*.psd
+/code-review-*.md
+/Screenshot_*.png
+/5355561.png
+/Снимок экрана *.png
+/pop_ap_1.png
+/pursuit-TE.png
+/variant4-pursuit_upd_3_fixed_new.png

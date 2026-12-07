@@ -7,12 +7,16 @@
   "scripts": {
     "dev": "vite",
     "icons": "powershell -ExecutionPolicy Bypass -File scripts/make-icons.ps1",
-    "build": "tsc --noEmit && vite build",
+    "build": "node tools/build-races-stats.mjs && tsc --noEmit && vite build",
+    "stats:embed": "node tools/build-races-stats.mjs",
+    "pursuit:icon": "node tools/build-pursuit-icons.mjs",
     "zip": "node scripts/zip.mjs",
     "userscript": "npm run build && node scripts/build-userscript.mjs",
     "release": "npm run build && node scripts/zip.mjs && node scripts/build-userscript.mjs",
     "backup": "node scripts/backup.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "collect:races": "node tools/collect-races.mjs",
+    "collect:races-detail": "node tools/collect-races-detail.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

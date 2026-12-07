@@ -92,4 +92,7 @@ const header = `// ==UserScript==
 
 const out = `${header}\n${bridge}\n${engine}\n`
 writeFileSync(outPath, out, 'utf8')
+// Копия для отладочного загрузчика (tools/dev-userscript) — чтобы расширение-загрузчик всегда было свежим.
+const devCopy = resolve(root, 'tools/dev-userscript/us.js')
+if (existsSync(dirname(devCopy))) writeFileSync(devCopy, out, 'utf8')
 console.log(`✓ ${outPath} (${Buffer.byteLength(out)} байт, версия ${pkg.version})`)

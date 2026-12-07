@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "WE userscript (dev loader)",
+  "version": "1.0.0",
+  "content_scripts": [
+    {
+      "matches": ["https://world-evolved.ru/worldmap*", "https://www.world-evolved.ru/worldmap*"],
+      "js": ["us.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}
