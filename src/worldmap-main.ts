@@ -20,7 +20,9 @@ import { RACES_STATS } from './races-stats'
 const MATCHMAKING_FRAGMENT = 'https://world-evolved.ru/stats/matchmaking/?raw=y'
 const WORLDMAP_API = 'https://core.world-evolved.ru:9000/WorldMap'
 const REFRESH_EVENTS_MS = 5 * 60 * 1000
-// «Золотой заезд» и открытые лобби проверяем каждые полчаса по часам — в HH:00:01 и HH:30:01,
+// Список открытых лобби меняется часто — обновляем его каждые 10 секунд.
+const LOBBY_REFRESH_MS = 10 * 1000
+// «Золотой заезд» проверяем редко — каждые полчаса по часам (в HH:00:01 и HH:30:01),
 // привязано к времени суток, а не к моменту запуска.
 const GOLDEN_PERIOD_MS = 30 * 60 * 1000
 const GOLDEN_TICK_OFFSET_MS = 1000
@@ -988,33 +990,39 @@ async function updateEvents(): Promise<void> {
   }
 }
 
-async function updateGoldenAndLobbies(): Promise<void> {
+/**
+ * Обновляем «золотой заезд» и список лобби из фрагмента matchmaking.
+ * `withGolden=false` — обновляем только список лобби (он нужен часто), золотой не трогаем.
+ */
+async function updateGoldenAndLobbies(withGolden = true): Promise<void> {
   try {
     const doc = await fetchDoc(MATCHMAKING_FRAGMENT)
-    const override = goldenOverrideFromUrl()
-    if (override) {
-      goldenName = override
-      goldenStale = false
-    } else {
-      const golden = parseGolden(doc)
-      if (golden.found) {
-        // Элемент есть: либо имя буста, либо пусто (буста сейчас нет).
-        goldenName = golden.name
+    if (withGolden) {
+      const override = goldenOverrideFromUrl()
+      if (override) {
+        goldenName = override
         goldenStale = false
       } else {
-        // Элемента нет — сайт отдал не тот фрагмент: не сбрасываем прошлое значение.
-        goldenStale = true
+        const golden = parseGolden(doc)
+        if (golden.found) {
+          // Элемент есть: либо имя буста, либо пусто (буста сейчас нет).
+          goldenName = golden.name
+          goldenStale = false
+        } else {
+          // Элемента нет — сайт отдал не тот фрагмент: не сбрасываем прошлое значение.
+          goldenStale = true
+        }
       }
     }
     lobbies = parseLobbies(doc)
     resolveGolden()
-    decorateAll()
+    if (withGolden) decorateAll()
   } catch (error) {
     if (!enabled) return
     console.warn(LOG, 'не удалось обновить «золотой заезд»/лобби', error)
-    goldenStale = true
+    if (withGolden) goldenStale = true
   } finally {
-    renderGolden()
+    if (withGolden) renderGolden()
     renderLobbies()
   }
 }
@@ -1760,6 +1768,7 @@ function renderWwwHint(): void {
 }
 
 let lobbyTimer = 0
+let lobbyPollTimer = 0
 let eventsTimer = 0
 let resyncTimer = 0
 
@@ -1787,6 +1796,13 @@ function scheduleGolden(): void {
 function startPolling(): void {
   if (!enabled || document.hidden) return
   if (!lobbyTimer) scheduleGolden()
+  // Лобби обновляем часто (только список), золотой — по получасовому расписанию выше.
+  if (!lobbyPollTimer) {
+    lobbyPollTimer = window.setInterval(() => {
+      if (!enabled || document.hidden) return
+      void updateGoldenAndLobbies(false)
+    }, LOBBY_REFRESH_MS)
+  }
   if (!eventsTimer) eventsTimer = window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
 }
 
@@ -1794,6 +1810,10 @@ function stopPolling(): void {
   if (lobbyTimer) {
     window.clearTimeout(lobbyTimer)
     lobbyTimer = 0
+  }
+  if (lobbyPollTimer) {
+    window.clearInterval(lobbyPollTimer)
+    lobbyPollTimer = 0
   }
   if (eventsTimer) {
     window.clearInterval(eventsTimer)
