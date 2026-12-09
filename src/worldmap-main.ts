@@ -992,37 +992,38 @@ async function updateEvents(): Promise<void> {
 
 /**
  * Обновляем «золотой заезд» и список лобби из фрагмента matchmaking.
- * `withGolden=false` — обновляем только список лобби (он нужен часто), золотой не трогаем.
+ * Оба берутся из одного и того же запроса, поэтому частый опрос лобби заодно держит
+ * золотой заезд свежим (без лишних запросов).
  */
-async function updateGoldenAndLobbies(withGolden = true): Promise<void> {
+async function updateGoldenAndLobbies(): Promise<void> {
+  const prevGolden = goldenName
   try {
     const doc = await fetchDoc(MATCHMAKING_FRAGMENT)
-    if (withGolden) {
-      const override = goldenOverrideFromUrl()
-      if (override) {
-        goldenName = override
+    const override = goldenOverrideFromUrl()
+    if (override) {
+      goldenName = override
+      goldenStale = false
+    } else {
+      const golden = parseGolden(doc)
+      if (golden.found) {
+        // Элемент есть: либо имя буста, либо пусто (буста сейчас нет).
+        goldenName = golden.name
         goldenStale = false
       } else {
-        const golden = parseGolden(doc)
-        if (golden.found) {
-          // Элемент есть: либо имя буста, либо пусто (буста сейчас нет).
-          goldenName = golden.name
-          goldenStale = false
-        } else {
-          // Элемента нет — сайт отдал не тот фрагмент: не сбрасываем прошлое значение.
-          goldenStale = true
-        }
+        // Элемента нет — сайт отдал не тот фрагмент: не сбрасываем прошлое значение.
+        goldenStale = true
       }
     }
     lobbies = parseLobbies(doc)
     resolveGolden()
-    if (withGolden) decorateAll()
+    // Перекрашиваем карту только когда золотой реально сменился.
+    if (goldenName !== prevGolden) decorateAll()
   } catch (error) {
     if (!enabled) return
     console.warn(LOG, 'не удалось обновить «золотой заезд»/лобби', error)
-    if (withGolden) goldenStale = true
+    goldenStale = true
   } finally {
-    if (withGolden) renderGolden()
+    renderGolden()
     renderLobbies()
   }
 }
@@ -1796,11 +1797,12 @@ function scheduleGolden(): void {
 function startPolling(): void {
   if (!enabled || document.hidden) return
   if (!lobbyTimer) scheduleGolden()
-  // Лобби обновляем часто (только список), золотой — по получасовому расписанию выше.
+  // Частый опрос фрагмента: обновляет и лобби, и «золотой заезд» (он из того же ответа),
+  // поэтому золотой больше не отстаёт до получаса. Получасовой таймер остаётся страховкой.
   if (!lobbyPollTimer) {
     lobbyPollTimer = window.setInterval(() => {
       if (!enabled || document.hidden) return
-      void updateGoldenAndLobbies(false)
+      void updateGoldenAndLobbies()
     }, LOBBY_REFRESH_MS)
   }
   if (!eventsTimer) eventsTimer = window.setInterval(() => void updateEvents(), REFRESH_EVENTS_MS)
