@@ -271,6 +271,7 @@ const pursuitMarkers: Array<{ p: Pursuit; marker: LeafletMarker }> = []
 // Ручные трассы (значок на карте + статистика из базы по id).
 let manualLayer: LeafletLayerGroup | null = null
 let manualLayerOnMap = false
+let manualSaveTimer = 0
 const manualMarkers: Array<{ r: ManualRace; marker: LeafletMarker }> = []
 
 // Только «живые» маркеры (появляются на карте) — на 'remove' удаляем, роста памяти нет.
@@ -1023,7 +1024,7 @@ function setupManualRaces(): void {
         iconSize: [45, 45],
         iconAnchor: [22.5, 22.5],
       }),
-      draggable: editMode,
+      draggable: true,
       riseOnHover: true,
     })
     const opts = marker.options ?? {}
@@ -1049,6 +1050,14 @@ function setupManualRaces(): void {
           for (const el of tip.querySelectorAll<HTMLElement>('.we-pp-car')) setupCarMarquee(el)
         }),
       )
+    })
+    marker.on?.('drag', () => {
+      const ll = marker.getLatLng()
+      r.lat = ll.lat
+      r.lng = ll.lng
+      // Сохраняем с небольшой задержкой после остановки — позиция не потеряется даже без dragend.
+      window.clearTimeout(manualSaveTimer)
+      manualSaveTimer = window.setTimeout(() => saveManualPositions(), 300)
     })
     marker.on?.('dragend', () => {
       const ll = marker.getLatLng()
