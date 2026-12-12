@@ -108,6 +108,51 @@ const PURSUITS: Pursuit[] = [
   { name: 'MOST WANTED', km: 17.08, time: '6:45', cls: 'S', lat: 1965.5, lng: 10172.5 },
 ]
 
+interface ManualRace {
+  id: number
+  name: string
+  mode: string
+  cls: string
+  lat: number
+  lng: number
+}
+
+// Трассы, которых нет в событиях карты сайта, но они есть в базе трасс (id = id трассы).
+// Позицию задаём вручную в режиме ?we-edit=1 (перетащить значок) — она сохраняется в localStorage.
+const MANUAL_RACES: ManualRace[] = [
+  { id: 339, name: 'Lincoln Circuit', mode: 'CIRCUIT', cls: 'ALL', lat: 355.7, lng: 5098.2 },
+]
+const MANUAL_KEY = 'we-manual-races'
+const manualEdit: ManualRace[] = MANUAL_RACES.map((r) => ({ ...r }))
+
+function readManualPositions(): void {
+  try {
+    const raw = localStorage.getItem(MANUAL_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as Record<string, { lat?: number; lng?: number }>
+    for (const r of manualEdit) {
+      const p = saved[String(r.id)]
+      if (p && typeof p.lat === 'number' && typeof p.lng === 'number') {
+        r.lat = p.lat
+        r.lng = p.lng
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function saveManualPositions(): void {
+  try {
+    const out: Record<string, { lat: number; lng: number }> = {}
+    for (const r of manualEdit) out[String(r.id)] = { lat: Number(r.lat.toFixed(1)), lng: Number(r.lng.toFixed(1)) }
+    localStorage.setItem(MANUAL_KEY, JSON.stringify(out))
+  } catch {
+    /* ignore */
+  }
+}
+readManualPositions()
+
 const PURSUIT_SPAN_STYLE = `width:45px;height:45px;border-radius:50%;display:block;position:relative;background-image:url(${PURSUIT_ICON});background-repeat:no-repeat;background-size:contain;`
 
 // Режим калибровки: ?we-edit=1 — значки погоней можно перетаскивать и править имена.
@@ -156,7 +201,7 @@ interface LeafletMarker {
   _map?: LeafletMapLike
   options?: { EventId?: number }
   getLatLng(): LatLng
-  bindTooltip?(content: string, options?: unknown): LeafletMarker
+  bindTooltip?(content: string | HTMLElement, options?: unknown): LeafletMarker
   closeTooltip?(): void
   on?(event: string, handler: (e: unknown) => void): LeafletMarker
 }
@@ -222,6 +267,11 @@ let pursuitLayer: LeafletLayerGroup | null = null
 let pursuitLayerOnMap = false
 let pursuitsShown = true
 const pursuitMarkers: Array<{ p: Pursuit; marker: LeafletMarker }> = []
+
+// Ручные трассы (значок на карте + статистика из базы по id).
+let manualLayer: LeafletLayerGroup | null = null
+let manualLayerOnMap = false
+const manualMarkers: Array<{ r: ManualRace; marker: LeafletMarker }> = []
 
 // Только «живые» маркеры (появляются на карте) — на 'remove' удаляем, роста памяти нет.
 const allMarkers = new Set<LeafletMarker>()
@@ -349,6 +399,11 @@ function injectStyle(): void {
   from { transform: translateX(0); }
   to   { transform: translateX(-50%); }
 }
+
+/* Ручные трассы (которых нет в событиях карты сайта): значок как у обычной гонки. */
+.leaflet-marker-icon.event-marker.we-manual { z-index: 100001 !important; }
+.leaflet-tooltip.we-manual-tip { white-space: normal; width: 236px; }
+.we-manual-details { display: block; margin-top: 6px; }
 
 #we-panels {
   position: fixed; left: 14px; bottom: 14px; z-index: 2147483000;
@@ -550,6 +605,7 @@ function applyHidden(): void {
   }
   // Значки погоней класс-фильтром не трогаем: их видимостью управляет только кнопка «TE»
   // (включение/выключение слоя погоней). Иначе после «HIDE ALL» погони не вернуть.
+  syncManualVisibility()
 }
 
 function clearHighlights(): void {
@@ -572,6 +628,9 @@ function findMarkerByName(name: string | null): LeafletMarker | null {
   // Сначала погоня (её имя приоритетнее дубликата-гонки в API).
   const pursuit = pursuitMarkers.find((x) => matchesName(x.p.name, clean))?.marker
   if (pursuit) return pursuit
+  // Ручная трасса (если сайт её не отдаёт).
+  const manual = manualMarkers.find((x) => matchesName(x.r.name, clean))?.marker
+  if (manual && manual._icon && manual._icon.style.display !== 'none') return manual
   const event = lastEvents.find((e) => matchesName(e.EventName, clean))
   if (event && event.EventId !== undefined) {
     for (const m of allMarkers) {
@@ -781,6 +840,232 @@ function setPursuitLayerVisible(visible: boolean): void {
   }
 }
 
+// ------------------------------------------------------ ручные трассы (калибровка)
+
+/** Значок режима гонки: берём реальный файл сайта с уже отрисованного маркера. */
+function mapModeIcon(mode: string): string {
+  const want = mode.toUpperCase()
+  for (const sp of document.querySelectorAll<HTMLElement>('.leaflet-marker-icon.event-marker > span')) {
+    const m = /url\(["']?([^"')]+)["']?\)/i.exec(getComputedStyle(sp).backgroundImage || '')
+    if (!m) continue
+    const url = m[1]
+    const upper = url.toUpperCase()
+    if (upper.includes('/' + want + '-') || upper.includes('/' + want + '.')) return url
+  }
+  const known: Record<string, string> = {
+    CIRCUIT: 'https://world-evolved.ru/worldmap/assets/CIRCUIT-78a8dc78.png',
+  }
+  return known[want] ?? GAMEMODE_ICONS[mode] ?? ''
+}
+
+/** Блок статистики для ручной трассы (классы + лучшее/среднее + популярные машины). */
+function buildManualDetails(
+  data: Record<string, [string | null, string | null, number[]]>,
+  classes: string[],
+): HTMLElement {
+  const box = document.createElement('div')
+  box.className = 'we-manual-details'
+
+  const rowCls = document.createElement('div')
+  rowCls.className = 'we-pp-classes'
+  const buttons = new Map<string, HTMLElement>()
+
+  const bestRow = document.createElement('div')
+  bestRow.className = 'we-pp-row'
+  const bestIco = document.createElement('span')
+  bestIco.className = 'we-pp-ico we-pp-cup'
+  bestIco.textContent = '\u{1F3C6}'
+  const bestVal = document.createElement('span')
+  bestVal.className = 'we-pp-time'
+  bestRow.append(bestIco, bestVal)
+
+  const avgRow = document.createElement('div')
+  avgRow.className = 'we-pp-row'
+  const avgIco = document.createElement('span')
+  avgIco.className = 'we-pp-ico we-pp-sigma'
+  avgIco.textContent = '\u03A3'
+  const avgVal = document.createElement('span')
+  avgVal.className = 'we-pp-time'
+  avgRow.append(avgIco, avgVal)
+
+  const popTitle = document.createElement('div')
+  popTitle.className = 'we-pp-popular'
+  popTitle.textContent = 'POPULAR CARS:'
+  const carsBox = document.createElement('div')
+  carsBox.className = 'we-pp-cars'
+
+  box.append(rowCls, bestRow, avgRow, popTitle, carsBox)
+
+  function show(cls: string): void {
+    for (const [c, b] of buttons) b.classList.toggle('we-on', c === cls)
+    const st = data[cls] ?? [null, null, []]
+    bestVal.textContent = st[0] ?? '\u2014'
+    avgVal.textContent = st[1] ?? '\u2014'
+    carsBox.textContent = ''
+    for (const idx of st[2].slice(0, 3)) {
+      const carName = RACES_STATS.cars[idx]
+      if (!carName) continue
+      const el = document.createElement('div')
+      el.className = 'we-pp-car'
+      el.textContent = carName
+      carsBox.appendChild(el)
+    }
+    window.requestAnimationFrame(() => {
+      for (const el of carsBox.querySelectorAll<HTMLElement>('.we-pp-car')) setupCarMarquee(el)
+    })
+  }
+
+  for (const c of classes) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'we-pp-cls'
+    b.title = c
+    const img = document.createElement('img')
+    img.src = CLASS_ICONS[c]
+    img.alt = c
+    img.width = 21
+    b.appendChild(img)
+    b.addEventListener('click', () => show(c))
+    buttons.set(c, b)
+    rowCls.appendChild(b)
+  }
+
+  show(classes[0])
+  return box
+}
+
+/** Окно ручной трассы: шапка + статистика из встроенной базы по id. */
+function manualPopup(r: ManualRace): HTMLElement {
+  const wrap = document.createElement('div')
+
+  const head = document.createElement('div')
+  head.className = 'map-ui__popup-event__header'
+  const classImg = document.createElement('img')
+  classImg.className = 'map-ui__popup-event__header-car-class-icon'
+  classImg.src = CLASS_ICONS[r.cls] ?? CLASS_ICONS.ALL ?? ''
+  classImg.width = 24
+  classImg.alt = ''
+  const marque = document.createElement('div')
+  marque.className = 'map-ui__popup-event__header_marque'
+  const nameEl = document.createElement('span')
+  nameEl.className = 'map-ui__popup-event__header_marque-name'
+  nameEl.textContent = r.name
+  marque.appendChild(nameEl)
+  head.append(classImg, marque)
+
+  const info = document.createElement('div')
+  info.className = 'map-ui__popup-event__info'
+  info.style.marginBottom = '0'
+  const infoText = document.createElement('div')
+  infoText.className = 'map-ui__popup-event__info_text'
+  infoText.style.marginLeft = 'auto'
+  const modeEl = document.createElement('div')
+  modeEl.textContent = r.mode === 'CIRCUIT' ? 'КРУГОВАЯ' : r.mode
+  infoText.appendChild(modeEl)
+  info.appendChild(infoText)
+
+  wrap.append(head, info)
+
+  const data = RACES_STATS.tracks[String(r.id)]
+  if (data) {
+    const ordered = ['X', 'S', 'A', 'B', 'C', 'D', 'E'].filter((c) => data[c] && CLASS_ICONS[c])
+    if (ordered.length) wrap.appendChild(buildManualDetails(data, ordered))
+  }
+  return wrap
+}
+
+function setManualLayerVisible(visible: boolean): void {
+  if (!manualLayer || !leafletMap) return
+  if (visible && !manualLayerOnMap) {
+    try {
+      leafletMap.addLayer(manualLayer)
+      manualLayerOnMap = true
+    } catch {
+      /* ignore */
+    }
+  } else if (!visible && manualLayerOnMap) {
+    try {
+      leafletMap.removeLayer(manualLayer)
+      manualLayerOnMap = false
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** Прячем ручной значок, если сайт уже показывает такую трассу (чтобы не дублировать). */
+function syncManualVisibility(): void {
+  for (const { r, marker } of manualMarkers) {
+    const el = marker._icon
+    if (!el) continue
+    const dup = !editMode && lastEvents.some((e) => matchesName(e.EventName, r.name))
+    const clsOff = disabledClasses.has(r.cls)
+    const next = dup || clsOff ? 'none' : ''
+    if (el.style.display !== next) el.style.display = next
+  }
+}
+
+/** Создаём слой ручных трасс (один раз, когда карта готова). */
+function setupManualRaces(): void {
+  const w = window as unknown as { L?: LeafletGlobal }
+  const L = w.L
+  if (!L || !L.divIcon || !L.layerGroup || !leafletMap || manualLayer) return
+
+  const iconUrl = mapModeIcon('CIRCUIT')
+  const spanStyle = `width:45px;height:45px;border-radius:50%;display:block;position:relative;background-image:url(${iconUrl});background-repeat:no-repeat;background-size:contain;`
+  manualLayer = L.layerGroup()
+
+  for (const r of manualEdit) {
+    const marker = L.marker([r.lat, r.lng], {
+      icon: L.divIcon({
+        className: 'leaflet-marker-icon event-marker we-manual',
+        html: `<span style="${spanStyle}"></span>`,
+        iconSize: [45, 45],
+        iconAnchor: [22.5, 22.5],
+      }),
+      draggable: editMode,
+      riseOnHover: true,
+    })
+    const opts = marker.options ?? {}
+    opts.EventId = r.id
+    marker.options = opts
+
+    marker.bindTooltip?.(manualPopup(r), {
+      direction: 'auto',
+      offset: [16, -10],
+      className: 'we-pursuit-tip we-manual-tip',
+      opacity: 1,
+      sticky: false,
+      interactive: true,
+    })
+    marker.on?.('mouseover', () => marker._icon?.classList.add('event-marker-active'))
+    marker.on?.('mouseout', () => marker._icon?.classList.remove('event-marker-active'))
+    marker.on?.('tooltipopen', (e: unknown) => {
+      const tip = (e as { tooltip?: { getElement?: () => HTMLElement | undefined } }).tooltip?.getElement?.()
+      if (!tip) return
+      window.requestAnimationFrame(() =>
+        window.requestAnimationFrame(() => {
+          setupMarquee(tip)
+          for (const el of tip.querySelectorAll<HTMLElement>('.we-pp-car')) setupCarMarquee(el)
+        }),
+      )
+    })
+    marker.on?.('dragend', () => {
+      const ll = marker.getLatLng()
+      r.lat = ll.lat
+      r.lng = ll.lng
+      saveManualPositions()
+      renderEditPanel()
+    })
+
+    manualMarkers.push({ r, marker })
+    manualLayer.addLayer(marker)
+  }
+
+  setManualLayerVisible(enabled)
+  syncManualVisibility()
+}
+
 /** Убираем старый тумблер «ПОГОНИ» из панели настроек карты (теперь он в ряду классов). */
 function removePursuitToggle(): void {
   document.getElementById('toggle-pursuits')?.remove()
@@ -808,6 +1093,7 @@ function hookLeaflet(): void {
           applyHidden()
           if (enabled) {
             setupPursuits()
+            setupManualRaces()
           }
         })
         marker.on('remove', () => allMarkers.delete(marker))
@@ -1396,6 +1682,10 @@ function onMapNames(): string[] {
     const el = marker._icon
     if (el && el.style.display !== 'none') names.add(p.name)
   }
+  for (const { r, marker } of manualMarkers) {
+    const el = marker._icon
+    if (el && el.style.display !== 'none') names.add(r.name)
+  }
   return [...names].sort((a, b) => a.localeCompare(b, 'ru'))
 }
 
@@ -1673,6 +1963,29 @@ function renderEditPanel(): void {
       row.append(input, code)
       list.appendChild(row)
     })
+
+    // Ручные трассы: позиция сохраняется автоматически при перетаскивании значка.
+    if (manualEdit.length) {
+      const sep = document.createElement('div')
+      sep.className = 'we-edit-hint'
+      sep.textContent = 'Ручные трассы (перетащи значок на карте — позиция сохранится):'
+      list.appendChild(sep)
+
+      manualEdit.forEach((r) => {
+        const row = document.createElement('div')
+        row.className = 'we-edit-row'
+
+        const label = document.createElement('input')
+        label.value = `${r.name} #${r.id}`
+        label.readOnly = true
+
+        const code = document.createElement('code')
+        code.textContent = `${r.lat.toFixed(1)}, ${r.lng.toFixed(1)}`
+
+        row.append(label, code)
+        list.appendChild(row)
+      })
+    }
   }
 
   const ta = el.querySelector<HTMLTextAreaElement>('#we-edit-json')
@@ -1687,6 +2000,7 @@ function setEnabled(value: boolean): void {
   if (enabled) {
     decorateAll()
     updateClassButtons()
+    setupManualRaces()
     startPolling()
     startResync()
     // Сразу подтягиваем свежие данные после включения.
@@ -1701,6 +2015,7 @@ function setEnabled(value: boolean): void {
     cleanupPopup()
   }
   setPursuitLayerVisible(enabled && pursuitsShown)
+  setManualLayerVisible(enabled)
   applyHidden()
   applyPanelState()
 }
@@ -1830,6 +2145,7 @@ function startResync(): void {
     if (!enabled) return
     removePursuitToggle()
     setupPursuits()
+    setupManualRaces()
     enhancePopup()
     relaxMapBounds()
   }, RESYNC_MS)
@@ -1951,6 +2267,8 @@ function init(): void {
     if (enabled) {
       removePursuitToggle()
       setupPursuits()
+      setupManualRaces()
+      setManualLayerVisible(enabled)
       relaxMapBounds()
     }
   })
