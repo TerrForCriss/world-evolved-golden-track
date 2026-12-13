@@ -120,7 +120,7 @@ interface ManualRace {
 // Трассы, которых нет в событиях карты сайта, но они есть в базе трасс (id = id трассы).
 // Позицию задаём вручную в режиме ?we-edit=1 (перетащить значок) — она сохраняется в localStorage.
 const MANUAL_RACES: ManualRace[] = [
-  { id: 339, name: 'Lincoln Circuit', mode: 'CIRCUIT', cls: 'ALL', lat: 355.7, lng: 5098.2 },
+  { id: 339, name: 'Lincoln Circuit', mode: 'CIRCUIT', cls: 'ALL', lat: 443.3, lng: 5347.5 },
 ]
 const MANUAL_KEY = 'we-manual-races'
 const manualEdit: ManualRace[] = MANUAL_RACES.map((r) => ({ ...r }))
