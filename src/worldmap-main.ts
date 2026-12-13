@@ -1351,56 +1351,126 @@ function computeHidden(): void {
   }
 }
 
+let eventsInflight: Promise<void> | null = null
 async function updateEvents(): Promise<void> {
+  if (eventsInflight) return eventsInflight
+  eventsInflight = (async () => {
+    try {
+      lastEvents = await loadEvents()
+      eventById.clear()
+      for (const e of lastEvents) if (e.EventId !== undefined) eventById.set(e.EventId, e)
+      computeHidden()
+      resolveGolden()
+      decorateAll()
+    } catch (error) {
+      if (!enabled) return
+      console.warn(LOG, 'не удалось получить события карты', error)
+    } finally {
+      eventsInflight = null
+    }
+  })()
+  return eventsInflight
+}
+
+// ------------------------------------ кэш matchmaking в браузере (общий для вкладок)
+
+const MM_CACHE_KEY = 'we-cache-matchmaking'
+// Свежее этого — переиспользуем кэш без сети. Заодно дедуплицирует запросы между вкладками:
+// первая вкладка, увидевшая устаревший кэш, ходит в сеть и обновляет его; остальные берут готовое.
+const MM_CACHE_TTL = LOBBY_REFRESH_MS
+
+interface MmCache {
+  t: number
+  golden: { found: boolean; name: string | null }
+  lobbies: LobbyRow[]
+}
+
+let mmInflight: Promise<void> | null = null
+let mmFailCount = 0
+let mmNextAllowedAt = 0
+
+function readMmCache(): MmCache | null {
   try {
-    lastEvents = await loadEvents()
-    eventById.clear()
-    for (const e of lastEvents) if (e.EventId !== undefined) eventById.set(e.EventId, e)
-    computeHidden()
-    resolveGolden()
-    decorateAll()
-  } catch (error) {
-    if (!enabled) return
-    console.warn(LOG, 'не удалось получить события карты', error)
+    const raw = localStorage.getItem(MM_CACHE_KEY)
+    if (!raw) return null
+    const c = JSON.parse(raw) as MmCache
+    if (typeof c?.t !== 'number' || !c.golden || !Array.isArray(c.lobbies)) return null
+    return c
+  } catch {
+    return null
   }
+}
+
+function writeMmCache(c: MmCache): void {
+  try {
+    localStorage.setItem(MM_CACHE_KEY, JSON.stringify(c))
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Применяем разобранные (или закэшированные) данные золотого/лобби к состоянию и панели. */
+function applyGoldenLobbies(
+  golden: { found: boolean; name: string | null },
+  lobs: LobbyRow[],
+  prevGolden: string | null,
+): void {
+  const override = goldenOverrideFromUrl()
+  if (override) {
+    goldenName = override
+    goldenStale = false
+  } else if (golden.found) {
+    goldenName = golden.name
+    goldenStale = false
+  } else {
+    // Элемента нет — сайт отдал не тот фрагмент: не сбрасываем прошлое значение.
+    goldenStale = true
+  }
+  lobbies = lobs
+  resolveGolden()
+  // Перекрашиваем карту только когда золотой реально сменился.
+  if (goldenName !== prevGolden) decorateAll()
+  renderGolden()
+  renderLobbies()
 }
 
 /**
  * Обновляем «золотой заезд» и список лобби из фрагмента matchmaking.
- * Оба берутся из одного и того же запроса, поэтому частый опрос лобби заодно держит
- * золотой заезд свежим (без лишних запросов).
+ * Оба берутся из одного запроса; результат кэшируется в localStorage (общий для вкладок),
+ * поэтому повторные/параллельные опросы и другие вкладки не плодят лишние запросы.
  */
-async function updateGoldenAndLobbies(): Promise<void> {
-  const prevGolden = goldenName
-  try {
-    const doc = await fetchDoc(MATCHMAKING_FRAGMENT)
-    const override = goldenOverrideFromUrl()
-    if (override) {
-      goldenName = override
-      goldenStale = false
-    } else {
-      const golden = parseGolden(doc)
-      if (golden.found) {
-        // Элемент есть: либо имя буста, либо пусто (буста сейчас нет).
-        goldenName = golden.name
-        goldenStale = false
-      } else {
-        // Элемента нет — сайт отдал не тот фрагмент: не сбрасываем прошлое значение.
-        goldenStale = true
-      }
-    }
-    lobbies = parseLobbies(doc)
-    resolveGolden()
-    // Перекрашиваем карту только когда золотой реально сменился.
-    if (goldenName !== prevGolden) decorateAll()
-  } catch (error) {
-    if (!enabled) return
-    console.warn(LOG, 'не удалось обновить «золотой заезд»/лобби', error)
-    goldenStale = true
-  } finally {
-    renderGolden()
-    renderLobbies()
+async function updateGoldenAndLobbies(force = false): Promise<void> {
+  if (mmInflight) return mmInflight
+  const now = Date.now()
+  if (!force && now < mmNextAllowedAt) return // backoff после серии ошибок
+  const cache = readMmCache()
+  if (!force && cache && now - cache.t < MM_CACHE_TTL) {
+    applyGoldenLobbies(cache.golden, cache.lobbies, goldenName)
+    return
   }
+  const prevGolden = goldenName
+  mmInflight = (async () => {
+    try {
+      const doc = await fetchDoc(MATCHMAKING_FRAGMENT)
+      const g = parseGolden(doc)
+      const lobs = parseLobbies(doc)
+      writeMmCache({ t: Date.now(), golden: g, lobbies: lobs })
+      mmFailCount = 0
+      mmNextAllowedAt = 0
+      applyGoldenLobbies(g, lobs, prevGolden)
+    } catch (error) {
+      if (!enabled) return
+      mmFailCount += 1
+      mmNextAllowedAt = Date.now() + Math.min(60000, LOBBY_REFRESH_MS * 2 ** mmFailCount)
+      console.warn(LOG, 'не удалось обновить «золотой заезд»/лобби', error)
+      goldenStale = true
+      renderGolden()
+      renderLobbies()
+    } finally {
+      mmInflight = null
+    }
+  })()
+  return mmInflight
 }
 
 // ------------------------------------ поп-ап трассы сайта: блок подробностей
@@ -2248,6 +2318,9 @@ function stopResync(): void {
 }
 
 async function refresh(): Promise<void> {
+  // Мгновенная отрисовка из общего кэша (если есть), затем обновление при устаревании.
+  const cache = readMmCache()
+  if (cache) applyGoldenLobbies(cache.golden, cache.lobbies, goldenName)
   await Promise.all([updateEvents(), updateGoldenAndLobbies()])
 }
 
@@ -2374,6 +2447,12 @@ function init(): void {
       startPolling()
       void refresh()
     }
+  })
+  // Другие вкладки обновили общий кэш matchmaking — применяем сразу, без своего запроса.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== MM_CACHE_KEY || !e.newValue || !enabled) return
+    const c = readMmCache()
+    if (c) applyGoldenLobbies(c.golden, c.lobbies, goldenName)
   })
 }
 
