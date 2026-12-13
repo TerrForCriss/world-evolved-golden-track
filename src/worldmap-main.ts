@@ -202,6 +202,7 @@ interface LeafletMarker {
   options?: { EventId?: number }
   getLatLng(): LatLng
   bindTooltip?(content: string | HTMLElement, options?: unknown): LeafletMarker
+  openTooltip?(): void
   closeTooltip?(): void
   on?(event: string, handler: (e: unknown) => void): LeafletMarker
 }
@@ -329,7 +330,8 @@ function injectStyle(): void {
 .leaflet-marker-icon.event-marker.we-gold { z-index: 100000 !important; }
 /* Гоночные трассы: значок перекрашивается из голубого в золотой (форма исходная). */
 .leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span {
-  filter: hue-rotate(-140deg) saturate(1.5) brightness(1.08);
+  filter: hue-rotate(-140deg) saturate(1.5) brightness(1.08)
+    drop-shadow(0 0 6px rgba(255, 190, 0, .9));
 }
 /* Погоня-гонка (красный исходник, напр. TEAM_ESCAPE): перекрас из красного. */
 .leaflet-marker-icon.event-marker.we-gold.we-gold-red:not(.we-pursuit) > span {
@@ -341,15 +343,19 @@ function injectStyle(): void {
   filter: hue-rotate(48deg) saturate(1.6) brightness(1.12)
     drop-shadow(0 0 6px rgba(255, 190, 0, .9));
 }
-/* Наведение на имя: значок плавно увеличивается и «дышит» размером. */
-.leaflet-marker-icon.event-marker.we-focus { z-index: 100002 !important; }
-.leaflet-marker-icon.event-marker.we-focus > span {
-  transform-origin: center center;
-  animation: we-focus-breathe 1.1s ease-in-out infinite;
+/* «Дыхание» значков: одно и то же для всех типов — среднее между прежним «золотым»
+   (медленным и слабым) и «наведением» (быстрым и сильным). Анимируем свойство scale,
+   чтобы базовый размер (у золотого +25% через transform) не сбивался. */
+@keyframes we-breathe {
+  0%, 100% { scale: 1; }
+  50%      { scale: 1.2; }
 }
-@keyframes we-focus-breathe {
-  0%, 100% { transform: scale(1); }
-  50%      { transform: scale(1.4); }
+.leaflet-marker-icon.event-marker.we-focus { z-index: 100002 !important; }
+.leaflet-marker-icon.event-marker.we-focus > span,
+.leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span,
+.leaflet-marker-icon.event-marker.we-pursuit-gold > span {
+  transform-origin: center center;
+  animation: we-breathe 1.8s ease-in-out infinite;
 }
 .leaflet-marker-icon.event-marker.we-focus:not(.we-gold):not(.we-pursuit) > span {
   filter: drop-shadow(0 0 6px rgba(90, 200, 240, .95));
@@ -366,16 +372,11 @@ function injectStyle(): void {
   filter: hue-rotate(-140deg) saturate(1.5) brightness(1.16)
     drop-shadow(0 0 8px rgba(255, 190, 0, .95));
 }
-/* Золотой заезд: значок сразу крупнее остальных на 25% и плавно «дышит» размером. */
+/* Золотой заезд крупнее остальных на 25% (базовый размер через transform; дыхание — через scale). */
 .leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span,
 .leaflet-marker-icon.event-marker.we-pursuit-gold > span {
   transform-origin: center center;
   transform: scale(1.25);
-  animation: we-gold-breathe 2.6s ease-in-out infinite;
-}
-@keyframes we-gold-breathe {
-  0%, 100% { transform: scale(1.25); }
-  50%      { transform: scale(1.33); }
 }
 
 /* Окно погони — это Leaflet-тултип (сам следит за значком при зуме/сдвиге);
@@ -648,13 +649,24 @@ function setFocus(name: string | null): void {
   if (marker?._icon) marker._icon.classList.add('we-focus')
 }
 
-/** Центрируем карту на маркере и увеличиваем масштаб примерно в 1,5 раза. */
+/** Центрируем карту на маркере, увеличиваем масштаб примерно в 1,5 раза и показываем
+ *  выделение (кружок) и поп-ап — как при наведении/клике мышью. */
 function centerOnMarker(marker: LeafletMarker | null): void {
   if (!marker || !leafletMap) return
   try {
     const ll = marker.getLatLng()
     const zoom = leafletMap.getZoom() + Math.log2(1.5)
     leafletMap.setView(ll, zoom, { animate: true })
+
+    const el = marker._icon
+    el?.classList.add('event-marker-active')
+    const own = !!el && (el.classList.contains('we-pursuit') || el.classList.contains('we-manual'))
+    if (own) {
+      marker.openTooltip?.()
+    } else {
+      // Маркер сайта: «клик» открывает его поп-ап (наш блок статистики подхватится автоматически).
+      ;(marker as unknown as { fire?: (type: string, data?: unknown, propagate?: boolean) => void }).fire?.('click', {}, true)
+    }
   } catch {
     /* ignore */
   }

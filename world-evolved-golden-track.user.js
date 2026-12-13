@@ -12,7 +12,7 @@
 // @downloadURL  https://raw.githubusercontent.com/TerrForCriss/world-evolved-golden-track/main/world-evolved-golden-track.user.js
 // @supportURL   https://github.com/TerrForCriss/world-evolved-golden-track
 // ==/UserScript==
-// we-build: version=0.6.3 engine-sha256=87ce1f42fe12236c1199ecc0363043e092b93133c3eee4637c5b3495a5d1d790
+// we-build: version=0.6.3 engine-sha256=fa5902d3e3b38ec09076fc3d938d08320659fb143d972932dc82ea3b76f829c3
 /* --- Мост состояния и кнопка включения/выключения (userscript) --- */
 (function () {
   var KEY = 'we-golden-enabled';
@@ -62,7 +62,8 @@
 .leaflet-marker-icon.event-marker.we-gold { z-index: 100000 !important; }
 /* Гоночные трассы: значок перекрашивается из голубого в золотой (форма исходная). */
 .leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span {
-  filter: hue-rotate(-140deg) saturate(1.5) brightness(1.08);
+  filter: hue-rotate(-140deg) saturate(1.5) brightness(1.08)
+    drop-shadow(0 0 6px rgba(255, 190, 0, .9));
 }
 /* Погоня-гонка (красный исходник, напр. TEAM_ESCAPE): перекрас из красного. */
 .leaflet-marker-icon.event-marker.we-gold.we-gold-red:not(.we-pursuit) > span {
@@ -74,15 +75,19 @@
   filter: hue-rotate(48deg) saturate(1.6) brightness(1.12)
     drop-shadow(0 0 6px rgba(255, 190, 0, .9));
 }
-/* Наведение на имя: значок плавно увеличивается и «дышит» размером. */
-.leaflet-marker-icon.event-marker.we-focus { z-index: 100002 !important; }
-.leaflet-marker-icon.event-marker.we-focus > span {
-  transform-origin: center center;
-  animation: we-focus-breathe 1.1s ease-in-out infinite;
+/* «Дыхание» значков: одно и то же для всех типов — среднее между прежним «золотым»
+   (медленным и слабым) и «наведением» (быстрым и сильным). Анимируем свойство scale,
+   чтобы базовый размер (у золотого +25% через transform) не сбивался. */
+@keyframes we-breathe {
+  0%, 100% { scale: 1; }
+  50%      { scale: 1.2; }
 }
-@keyframes we-focus-breathe {
-  0%, 100% { transform: scale(1); }
-  50%      { transform: scale(1.4); }
+.leaflet-marker-icon.event-marker.we-focus { z-index: 100002 !important; }
+.leaflet-marker-icon.event-marker.we-focus > span,
+.leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span,
+.leaflet-marker-icon.event-marker.we-pursuit-gold > span {
+  transform-origin: center center;
+  animation: we-breathe 1.8s ease-in-out infinite;
 }
 .leaflet-marker-icon.event-marker.we-focus:not(.we-gold):not(.we-pursuit) > span {
   filter: drop-shadow(0 0 6px rgba(90, 200, 240, .95));
@@ -99,16 +104,11 @@
   filter: hue-rotate(-140deg) saturate(1.5) brightness(1.16)
     drop-shadow(0 0 8px rgba(255, 190, 0, .95));
 }
-/* Золотой заезд: значок сразу крупнее остальных на 25% и плавно «дышит» размером. */
+/* Золотой заезд крупнее остальных на 25% (базовый размер через transform; дыхание — через scale). */
 .leaflet-marker-icon.event-marker.we-gold:not(.we-pursuit) > span,
 .leaflet-marker-icon.event-marker.we-pursuit-gold > span {
   transform-origin: center center;
   transform: scale(1.25);
-  animation: we-gold-breathe 2.6s ease-in-out infinite;
-}
-@keyframes we-gold-breathe {
-  0%, 100% { transform: scale(1.25); }
-  50%      { transform: scale(1.33); }
 }
 
 /* Окно погони — это Leaflet-тултип (сам следит за значком при зуме/сдвиге);
@@ -270,7 +270,7 @@
 .we-pp-car .we-marquee-content { display: inline-block; white-space: nowrap; will-change: transform; }
 .we-pp-car.is-scrolling .we-marquee-content { animation: we-pursuit-marquee 8s linear 1s infinite; }
 .we-pp-car .we-marquee-item { display: inline-block; white-space: nowrap; padding-right: 44px; }
-`,e.appendChild(t)}function L(e){let t=e.options?.EventId;return typeof t==`number`?t:void 0}function Te(e){let t=L(e);return t!==void 0&&ue.has(t)}function Ee(e){if(!x)return;let t=e._icon,n=Te(e);if(!t){if(n){let t=(ve.get(e)??0)+1;t<=25&&(ve.set(e,t),window.setTimeout(()=>Ee(e),100))}}else if(n){t.classList.add(`we-gold`),t.title=`Золотой заезд часа: ${S??``}`;let n=L(e),r=n===void 0?void 0:O.get(n)?.EventMode;r&&ee.has(r)?t.classList.add(`we-gold-red`):t.classList.remove(`we-gold-red`)}else t.classList.contains(`we-gold`)&&!t.classList.contains(`we-pursuit`)&&(t.classList.remove(`we-gold`),t.classList.remove(`we-gold-red`),t.removeAttribute(`title`))}function R(){for(let e of I)Ee(e);z(),Fe()}function z(){for(let e of I){let t=e._icon;if(!t||t.classList.contains(`we-pursuit`))continue;let n=L(e),r=(n===void 0?void 0:O.get(n))?.CarClass??null,i=x&&n!==void 0&&fe.has(n),a=x&&r!==null&&k.has(r),o=i||a?`none`:``;t.style.display!==o&&(t.style.display=o)}Be()}function De(){for(let e of I){let t=e._icon;t&&(t.classList.remove(`we-gold`),t.classList.remove(`we-gold-red`),t.classList.remove(`we-focus`),t.classList.remove(`event-marker-active`),t.removeAttribute(`title`))}for(let{marker:e}of P)e.closeTooltip?.()}function B(e){if(!e)return null;let t=e.replace(/\s*\(TR\)\s*$/i,``).trim(),n=P.find(e=>G(e.p.name,t))?.marker;if(n)return n;let r=_e.find(e=>G(e.r.name,t))?.marker;if(r&&r._icon&&r._icon.style.display!==`none`)return r;let i=D.find(e=>G(e.EventName,t));if(i&&i.EventId!==void 0){for(let e of I)if(L(e)===i.EventId&&e._icon&&e._icon.style.display!==`none`)return e}return null}function V(e){for(let e of I)e._icon?.classList.remove(`we-focus`);let t=B(e);t?._icon&&t._icon.classList.add(`we-focus`)}function Oe(e){if(e&&A)try{let t=e.getLatLng(),n=A.getZoom()+Math.log2(1.5);A.setView(t,n,{animate:!0})}catch{}}var ke=[[-4448.75,-2737.5],[6259.75,13987.5]],Ae=!1;function je(){if(A&&!Ae)try{let e=window,t=A.options?.maxBounds,n=t?.getSouthWest?.(),r=t?.getNorthEast?.();if(e.L?.latLngBounds&&n&&r){let t=(r.lat-n.lat)*.5/2,i=(r.lng-n.lng)*.5/2,a=e.L.latLngBounds([n.lat-t,n.lng-i],[r.lat+t,r.lng+i]);A.setMaxBounds?.(a)}else A.setMaxBounds?.(ke);Ae=!0}catch{}}function Me(e){return`<div class="map-ui__popup-event__header">
+`,e.appendChild(t)}function L(e){let t=e.options?.EventId;return typeof t==`number`?t:void 0}function Te(e){let t=L(e);return t!==void 0&&ue.has(t)}function Ee(e){if(!x)return;let t=e._icon,n=Te(e);if(!t){if(n){let t=(ve.get(e)??0)+1;t<=25&&(ve.set(e,t),window.setTimeout(()=>Ee(e),100))}}else if(n){t.classList.add(`we-gold`),t.title=`Золотой заезд часа: ${S??``}`;let n=L(e),r=n===void 0?void 0:O.get(n)?.EventMode;r&&ee.has(r)?t.classList.add(`we-gold-red`):t.classList.remove(`we-gold-red`)}else t.classList.contains(`we-gold`)&&!t.classList.contains(`we-pursuit`)&&(t.classList.remove(`we-gold`),t.classList.remove(`we-gold-red`),t.removeAttribute(`title`))}function R(){for(let e of I)Ee(e);z(),Fe()}function z(){for(let e of I){let t=e._icon;if(!t||t.classList.contains(`we-pursuit`))continue;let n=L(e),r=(n===void 0?void 0:O.get(n))?.CarClass??null,i=x&&n!==void 0&&fe.has(n),a=x&&r!==null&&k.has(r),o=i||a?`none`:``;t.style.display!==o&&(t.style.display=o)}Be()}function De(){for(let e of I){let t=e._icon;t&&(t.classList.remove(`we-gold`),t.classList.remove(`we-gold-red`),t.classList.remove(`we-focus`),t.classList.remove(`event-marker-active`),t.removeAttribute(`title`))}for(let{marker:e}of P)e.closeTooltip?.()}function B(e){if(!e)return null;let t=e.replace(/\s*\(TR\)\s*$/i,``).trim(),n=P.find(e=>G(e.p.name,t))?.marker;if(n)return n;let r=_e.find(e=>G(e.r.name,t))?.marker;if(r&&r._icon&&r._icon.style.display!==`none`)return r;let i=D.find(e=>G(e.EventName,t));if(i&&i.EventId!==void 0){for(let e of I)if(L(e)===i.EventId&&e._icon&&e._icon.style.display!==`none`)return e}return null}function V(e){for(let e of I)e._icon?.classList.remove(`we-focus`);let t=B(e);t?._icon&&t._icon.classList.add(`we-focus`)}function Oe(e){if(e&&A)try{let t=e.getLatLng(),n=A.getZoom()+Math.log2(1.5);A.setView(t,n,{animate:!0});let r=e._icon;r?.classList.add(`event-marker-active`),r&&(r.classList.contains(`we-pursuit`)||r.classList.contains(`we-manual`))?e.openTooltip?.():e.fire?.(`click`,{},!0)}catch{}}var ke=[[-4448.75,-2737.5],[6259.75,13987.5]],Ae=!1;function je(){if(A&&!Ae)try{let e=window,t=A.options?.maxBounds,n=t?.getSouthWest?.(),r=t?.getNorthEast?.();if(e.L?.latLngBounds&&n&&r){let t=(r.lat-n.lat)*.5/2,i=(r.lng-n.lng)*.5/2,a=e.L.latLngBounds([n.lat-t,n.lng-i],[r.lat+t,r.lng+i]);A.setMaxBounds?.(a)}else A.setMaxBounds?.(ke);Ae=!0}catch{}}function Me(e){return`<div class="map-ui__popup-event__header">
       <img class="map-ui__popup-event__header-car-class-icon" src="${p[e.cls]??p.ALL??``}" width="24px" alt="">
       <div class="map-ui__popup-event__header_marque"><span class="map-ui__popup-event__header_marque-name">${e.name} (TE)</span></div>
     </div>
