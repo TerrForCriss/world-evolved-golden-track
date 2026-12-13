@@ -405,7 +405,21 @@ function injectStyle(): void {
 /* Ручные трассы (которых нет в событиях карты сайта): значок как у обычной гонки. */
 .leaflet-marker-icon.event-marker.we-manual { z-index: 100001 !important; }
 .leaflet-tooltip.we-manual-tip { white-space: normal; width: 236px; }
-.we-manual-details { display: block; margin-top: 6px; }
+.we-manual-details { display: none; margin-top: 6px; }
+.we-manual-body.we-manual-open .we-manual-details { display: block; }
+.we-manual-footer { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+.we-manual-toggle {
+  background: none; border: 0; color: #ddd; font: inherit; font-size: 20px; line-height: 12px;
+  padding: 0 8px 6px 0; cursor: pointer;
+}
+.we-manual-toggle:hover { color: #ffd54a; }
+.we-manual-stats {
+  display: block; box-sizing: content-box; width: 110px; height: 14px; font-size: 11px; color: #ddd;
+  text-decoration: none; text-align: center; line-height: 14px; padding: 1px 5px 0; margin-left: auto;
+  background: linear-gradient(to top, rgba(146, 148, 148, .2), rgba(10, 5, 0, .7) 30%, rgba(146, 148, 148, .6));
+  border: 1px solid rgba(70, 70, 70, .5); border-radius: 6px; cursor: pointer;
+}
+.we-manual-stats:hover { filter: brightness(1.3); }
 
 #we-panels {
   position: fixed; left: 14px; bottom: 14px; z-index: 2147483000;
@@ -947,9 +961,10 @@ function buildManualDetails(
   return box
 }
 
-/** Окно ручной трассы: шапка + статистика из встроенной базы по id. */
+/** Окно ручной трассы: свёрнутый вид (как у сайта) + «...» и ссылка «Статистика». */
 function manualPopup(r: ManualRace): HTMLElement {
   const wrap = document.createElement('div')
+  wrap.className = 'we-manual-body'
 
   const head = document.createElement('div')
   head.className = 'map-ui__popup-event__header'
@@ -969,21 +984,74 @@ function manualPopup(r: ManualRace): HTMLElement {
   const info = document.createElement('div')
   info.className = 'map-ui__popup-event__info'
   info.style.marginBottom = '0'
+  const infoImg = document.createElement('img')
+  infoImg.className = 'map-ui__popup-event__info-event-img'
+  infoImg.src = `https://world-evolved.ru/content/tracks/${r.id}.png`
+  infoImg.height = 100
+  infoImg.width = 100
+  infoImg.alt = ''
+  infoImg.addEventListener('error', () => {
+    infoImg.style.display = 'none'
+  })
   const infoText = document.createElement('div')
   infoText.className = 'map-ui__popup-event__info_text'
   infoText.style.marginLeft = 'auto'
   const modeEl = document.createElement('div')
   modeEl.textContent = r.mode === 'CIRCUIT' ? 'КРУГОВАЯ' : r.mode
   infoText.appendChild(modeEl)
-  info.appendChild(infoText)
+  info.append(infoImg, infoText)
 
-  wrap.append(head, info)
+  const statsHref = (cls: string): string =>
+    `https://world-evolved.ru/stats/races/${r.id}?c=${encodeURIComponent(cls)}`
 
+  const stats = document.createElement('a')
+  stats.className = 'we-manual-stats'
+  stats.textContent = 'СТАТИСТИКА'
+  stats.target = '_blank'
+  stats.rel = 'noopener'
+  stats.href = statsHref('ALL')
+  stats.addEventListener('click', (e) => e.stopPropagation())
+
+  const toggle = document.createElement('button')
+  toggle.type = 'button'
+  toggle.className = 'we-manual-toggle'
+  toggle.textContent = '...'
+  toggle.title = 'Показать/скрыть подробности'
+
+  const footer = document.createElement('div')
+  footer.className = 'we-manual-footer'
+  footer.append(toggle, stats)
+
+  let details: HTMLElement | null = null
   const data = RACES_STATS.tracks[String(r.id)]
   if (data) {
     const ordered = ['X', 'S', 'A', 'B', 'C', 'D', 'E'].filter((c) => data[c] && CLASS_ICONS[c])
-    if (ordered.length) wrap.appendChild(buildManualDetails(data, ordered))
+    if (ordered.length) {
+      details = buildManualDetails(data, ordered)
+      // Ссылка «Статистика» ведёт на страницу трассы с выбранным классом.
+      const initBtn = details.querySelector<HTMLElement>('.we-pp-cls.we-on')
+      stats.href = statsHref(initBtn?.title || ordered[0])
+      details.addEventListener('click', (e) => {
+        const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>('.we-pp-cls')
+        if (btn?.title) stats.href = statsHref(btn.title)
+      })
+    }
   }
+
+  toggle.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    wrap.classList.toggle('we-manual-open')
+    if (wrap.classList.contains('we-manual-open') && details) {
+      window.requestAnimationFrame(() => {
+        for (const el of details!.querySelectorAll<HTMLElement>('.we-pp-car')) setupCarMarquee(el)
+      })
+    }
+  })
+
+  wrap.append(head, info)
+  if (details) wrap.append(details)
+  wrap.append(footer)
   return wrap
 }
 
