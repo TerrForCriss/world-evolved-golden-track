@@ -98,7 +98,6 @@ const PURSUITS: Pursuit[] = [
   { name: 'HOTEL HEIST', km: 18.0, time: '7:30', cls: 'ALL', lat: -746.8, lng: 3444.8 },
   { name: 'TRIP AROUND', km: 26.32, time: '10:30', cls: 'C', lat: -1526.0, lng: 3265.0 },
   { name: 'OUTLAWS', km: 13.57, time: '6:00', cls: 'D', lat: 259.5, lng: 4420.5 },
-  { name: 'MONTEZUMAS CHECK-IN', km: 11.9, time: '4:40', cls: 'ALL', lat: 2680.3, lng: 2911.3 },
   { name: 'OVERHEAT', km: 31.7, time: '9:30', cls: 'X', lat: 2761.6, lng: 3778.1 },
   { name: 'ALL IN', km: 11.38, time: '4:45', cls: 'E', lat: 2488.5, lng: 4632.5 },
   { name: 'LATE DEPARTURE', km: 16.49, time: '6:30', cls: 'A', lat: -948.5, lng: 5852.5 },
@@ -1324,7 +1323,7 @@ function resolveGolden(): void {
   }
 
   // Сначала проверяем, погоня ли это (по нашему списку TE) — это важнее дубликата в API,
-  // потому что сайт иногда показывает погоню как обычную гонку (например, Montezumas Check-In).
+  // потому что сайт иногда показывает погоню как обычную гонку (например, Late Departure).
   const pursuit = pursuitEdit.find((p) => matchesName(p.name, goldenName)) ?? null
   if (pursuit) {
     goldenPursuit = pursuit
